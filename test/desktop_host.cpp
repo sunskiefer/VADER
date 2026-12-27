@@ -209,13 +209,17 @@ int main(int argc, char **argv) {
             if (!strcmp(buf, "B ATTACK")) ba = i;
         }
         CHECK(co >= 0 && at >= 0 && aa >= 0 && ba >= 0, "CORNER SELECT, ATTACK, A ATTACK, B ATTACK found (%d %d %d %d)", co, at, aa, ba);
+        // 0.11.2 on: changed values leave the engine 12 a block, so after a load they take a few seconds to all reach the host
+        static float si[2][512], so_[2][512]; float *sin_[2] = { si[0], si[1] }, *sout[2] = { so_[0], so_[1] };
+        auto settle = [&](int blocks) { for (int k = 0; k < blocks; k++) e->processReplacing(e, sin_, sout, 512); };
         e->setParameter(e, co, 0.f); e->setParameter(e, at, 0.8f);
+        settle(400);
         CHECK(fabsf(e->getParameter(e, aa) - 0.8f) < 1e-3f && fabsf(e->getParameter(e, ba) - 0.05f) < 1e-3f, "corner A: ATTACK 0.8 goes to corner A only (a %.2f, b %.2f)", e->getParameter(e, aa), e->getParameter(e, ba));
-        e->setParameter(e, co, 0.25f);
+        e->setParameter(e, co, 0.25f); settle(400);
         CHECK(fabsf(e->getParameter(e, at) - 0.05f) < 1e-3f, "corner B: ATTACK shows B's own 0.05 (%.2f)", e->getParameter(e, at));
-        e->setParameter(e, at, 0.2f); e->setParameter(e, co, 0.f);
+        e->setParameter(e, at, 0.2f); settle(400); e->setParameter(e, co, 0.f); settle(400);
         CHECK(fabsf(e->getParameter(e, at) - 0.8f) < 1e-3f, "back on A: ATTACK shows 0.8 (%.2f)", e->getParameter(e, at));
-        e->setParameter(e, co, 1.f); e->setParameter(e, at, 0.5f);
+        e->setParameter(e, co, 1.f); e->setParameter(e, at, 0.5f); settle(400);
         CHECK(fabsf(e->getParameter(e, aa) - 0.5f) < 1e-3f && fabsf(e->getParameter(e, ba) - 0.5f) < 1e-3f, "ALL: ATTACK 0.5 goes to every corner");
         e->setParameter(e, co, 1.f);
     }
