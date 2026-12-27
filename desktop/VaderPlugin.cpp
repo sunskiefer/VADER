@@ -9,6 +9,7 @@
 #include <string>
 #include <fstream>
 extern "C" {
+#include "web.h"
 #include "vader_params.h"   /* the engine's parameter table: PLUG speaks in its indices */
 }
 
@@ -31,10 +32,10 @@ struct CLocale {};
 static void spin_lock(std::atomic_flag &f) { while (f.test_and_set(std::memory_order_acquire)) {} }
 static void spin_unlock(std::atomic_flag &f) { f.clear(std::memory_order_release); }
 
-VaderPlugin::VaderPlugin() : Plugin(VG_NEXP, 16, 1), fEng(mpc_engine()), fInst(nullptr), fBus(nullptr), fVersion(1) {
+VaderPlugin::VaderPlugin() : Plugin(VG_NEXP, VG_NPRESET, 1), fEng(mpc_engine()), fInst(nullptr), fBus(nullptr), fVersion(1) {
     std::string dir = vaderShapesDir();
     {   // the example samples travel inside the plugin: <bundle>/Contents/Resources/Samples (VST3), or a Samples / VADER Samples folder beside the file (VST2)
-        std::string bin = DISTRHO_NAMESPACE::getBinaryFilename();
+        std::string bin = vaderFromAnsi(DISTRHO_NAMESPACE::getBinaryFilename());
         for (char &c : bin)
             if (c == '\\') c = '/';
         std::string list;
@@ -52,7 +53,7 @@ VaderPlugin::VaderPlugin() : Plugin(VG_NEXP, 16, 1), fEng(mpc_engine()), fInst(n
         addS(d1 + "/VADER Shapes");
         addS(d1 + "/Resources/Shapes");
 #ifdef _WIN32
-        _putenv_s("VADER_SAMPLES_EXTRA", list.c_str());
+        _putenv_s("VADER_SAMPLES_EXTRA", list.c_str());   /* the bytes come back as they went in: UTF-8 */
         _putenv_s("VADER_SHAPES_EXTRA", shapes.c_str());
 #else
         setenv("VADER_SAMPLES_EXTRA", list.c_str(), 1);
@@ -78,11 +79,11 @@ VaderPlugin::VaderPlugin() : Plugin(VG_NEXP, 16, 1), fEng(mpc_engine()), fInst(n
     if (!dir.empty()) {   /* the Force's address, remembered next to the Shapes folder */
         size_t sl = dir.find_last_of('/');
         fAddrFile = (sl == std::string::npos ? dir : dir.substr(0, sl)) + "/force_address.txt";
-        std::ifstream f(fAddrFile);
+        std::ifstream f = vaderOpenIn(fAddrFile);
         if (f) { std::getline(f, fForceAddr); while (!fForceAddr.empty() && (fForceAddr.back() == '\r' || fForceAddr.back() == '\n' || fForceAddr.back() == ' ')) fForceAddr.pop_back(); }
     }
     if (!fInst) return;
-    for (int i = 0; i < 16; i++) {
+    for (int i = 0; i < VG_NPRESET; i++) {
         char k[24], b[96];
         snprintf(k, sizeof k, "preset:%d", i);
         fPresetNames[i] = engGet(k, b, sizeof b) ? b : "PRESET";
@@ -90,7 +91,49 @@ VaderPlugin::VaderPlugin() : Plugin(VG_NEXP, 16, 1), fEng(mpc_engine()), fInst(n
     fRes.reset(getSampleRate());
     setLatency(fRes.latency());
     std::lock_guard<std::mutex> g(fMutex);
+    folders();
     primeAll();
+}
+
+void VaderPlugin::folders() {
+    std::string l;
+    for (const std::string &f : vaderFolders()) l += (l.empty() ? "" : "|") + f;
+    if (!l.empty()) engSet("extra_folders", l.c_str());
+}
+
+void VaderPlugin::uiPickedFile(const std::string &path) {
+    if (!fInst || path.empty()) return;
+    std::string p = path;
+    for (char &c : p) if (c == '\\') c = '/';
+    const size_t sl = p.find_last_of('/');
+    if (sl == std::string::npos || sl == 0) return;
+    vaderAddFolder(p.substr(0, sl));
+    std::lock_guard<std::mutex> g(fMutex);
+    folders();
+    std::string e = p.size() > 4 ? p.substr(p.size() - 4) : std::string();
+    for (char &c : e) c = (char)tolower((unsigned char)c);
+    if (e != ".wav") engSet("load_path", p.c_str());
+    pollLocked();
+}
+
+void VaderPlugin::uiShare() {
+    if (!fInst) return;
+    std::lock_guard<std::mutex> g(fMutex);
+    engSet("share", "1");
+}
+
+std::string VaderPlugin::uiWebAddress() {
+    if (fMirror.plugged()) return fMirror.webAddress();
+    spin_lock(fTextLock);
+    std::string s = fWeb;
+    spin_unlock(fTextLock);
+    return s;
+}
+
+/* PLUG: these numbers are places in the lists of files on the Force; the lists here may differ, so this engine goes by the
+ * names the Force sends (mirrorApply) and the window shows the Force's numbers and texts */
+bool VaderPlugin::foreign(int eng) const {
+    return (eng >= P_SMP_A && eng <= P_SMP_D) || eng == P_FILE || eng == P_FILE_SCROLL || (eng >= P_SMP_SCROLL_A && eng <= P_SMP_SCROLL_D);
 }
 
 VaderPlugin::~VaderPlugin() {
@@ -120,6 +163,7 @@ void VaderPlugin::primeAll() {
     char b[96];
     for (int i = 0; i < VG_NEXP; i++) {
         if (VG_PARS[i].kind == VG_TRIG) continue;
+        if (fMirTxt && foreign(VG_PARS[i].eng)) continue;
         if (engGet(VG_PARS[i].key, b, sizeof b)) fValues[i].store(strtof(b, nullptr), std::memory_order_relaxed);
     }
     pollLocked();
@@ -142,6 +186,7 @@ void VaderPlugin::pollLocked() {
             if (k < 0 || k >= VG_NENG) continue;
             const int e = VG_ENG2EXP[k];
             if (e < 0 || VG_PARS[e].kind == VG_TRIG) continue;
+            if (fMirTxt && foreign((int)k)) continue;
             if (!engGet(VG_PARS[e].key, b, sizeof b)) continue;
             const float v = strtof(b, nullptr);
             if (v != fValues[e].load(std::memory_order_relaxed)) {
@@ -150,23 +195,28 @@ void VaderPlugin::pollLocked() {
             }
         }
     }
-    char line[96], t[VG_NTEXT][96], rows[4][VG_PICK_ROWS][96];
+    char line[96], t[VG_NTEXT][96], rows[VG_NPICK][VG_PICK_ROWS][96], web[96];
     if (!engGet("readout", line, sizeof line)) line[0] = 0;
     for (int s = 0; s < VG_NTEXT; s++) {
         char k[64];
         snprintf(k, sizeof k, "%s_display", VG_PARS[VG_TEXT_PARS[s]].key);
         if (!engGet(k, t[s], sizeof t[s])) t[s][0] = 0;
     }
-    for (int c = 0; c < 4; c++)
+    if (!engGet("web_url", web, sizeof web)) web[0] = 0;
+    for (int c = 0; c < VG_NPICK; c++)
         for (int i = 0; i < VG_PICK_ROWS; i++) {
             char k[32];
-            snprintf(k, sizeof k, "smp_row_%c%d", 'a' + c, i);
+            if (c < 4) snprintf(k, sizeof k, "smp_row_%c%d", 'a' + c, i); else snprintf(k, sizeof k, "file_row_%d", i);
             if (!engGet(k, rows[c][i], sizeof rows[c][i])) rows[c][i][0] = 0;
         }
     spin_lock(fTextLock);
     setTextLocked(fReadout, line);
-    for (int s = 0; s < VG_NTEXT; s++) setTextLocked(fTexts[s], t[s]);
-    for (int c = 0; c < 4; c++) for (int i = 0; i < VG_PICK_ROWS; i++) setTextLocked(fRows[c][i], rows[c][i]);
+    setTextLocked(fWeb, web);
+    for (int s = 0; s < VG_NTEXT; s++) {
+        if (fMirTxt && (foreign(VG_PARS[VG_TEXT_PARS[s]].eng) || VG_PARS[VG_TEXT_PARS[s]].eng == P_USER_SLOT)) continue;   /* the Force's */
+        setTextLocked(fTexts[s], t[s]);
+    }
+    if (!fMirTxt) for (int c = 0; c < VG_NPICK; c++) for (int i = 0; i < VG_PICK_ROWS; i++) setTextLocked(fRows[c][i], rows[c][i]);
     spin_unlock(fTextLock);
     if (changed) bumpVersion();
     fLastPoll = std::chrono::steady_clock::now();
@@ -192,14 +242,14 @@ void VaderPlugin::uiText(int slot, char *buf, int n) const {
 }
 
 void VaderPlugin::uiRow(int c, int i, char *buf, int n) const {
-    if (c < 0 || c > 3 || i < 0 || i >= VG_PICK_ROWS) { buf[0] = 0; return; }
+    if (c < 0 || c >= VG_NPICK || i < 0 || i >= VG_PICK_ROWS) { buf[0] = 0; return; }
     spin_lock(fTextLock);
     snprintf(buf, (size_t)n, "%s", fRows[c][i]);
     spin_unlock(fTextLock);
 }
 
 bool VaderPlugin::uiPresetName(int i, char *buf, int n) {
-    if (i < 0 || i >= 16) return false;
+    if (i < 0 || i >= VG_NPRESET) return false;
     snprintf(buf, (size_t)n, "%s", fPresetNames[i].c_str());
     return true;
 }
@@ -209,10 +259,14 @@ int VaderPlugin::uiCorner() const {
     return c < 0 ? 0 : c > 4 ? 4 : c;
 }
 
+static bool listKey(const char *k) {
+    return !strncmp(k, "smp_pick", 8) || !strncmp(k, "smp_up", 6) || !strncmp(k, "smp_dn", 6) || !strncmp(k, "file_", 5) || !strcmp(k, "load") || !strcmp(k, "rescan");
+}
+
 void VaderPlugin::uiFire(int par) {
     if (!fInst || par < 0 || par >= VG_NEXP || VG_PARS[par].kind != VG_TRIG) return;
     std::lock_guard<std::mutex> g(fMutex);
-    engSet(VG_PARS[par].key, "1");
+    if (!(fMirTxt && listKey(VG_PARS[par].key))) engSet(VG_PARS[par].key, "1");   /* PLUG: a row of the Force's list is picked there; its name comes back */
     pollLocked();
     if (fExp2Eng[par] >= 0) fMirror.sendFire((uint16_t)fExp2Eng[par]);
 }
@@ -221,7 +275,7 @@ void VaderPlugin::uiFire(int par) {
 void VaderPlugin::uiPlug(const std::string &address) {
     if (!address.empty() && address != fForceAddr) {
         fForceAddr = address;
-        if (!fAddrFile.empty()) { std::ofstream f(fAddrFile); if (f) f << address << "\n"; }
+        if (!fAddrFile.empty()) { std::ofstream f = vaderOpenOut(fAddrFile); if (f) f << address << "\n"; }
     }
     fMirror.plug(address);
 }
@@ -230,17 +284,41 @@ void VaderPlugin::uiPlug(const std::string &address) {
  * same here); the host is not told (DPF has no DSP-to-host value path), the window reads fValues itself */
 void VaderPlugin::mirrorApply() {
     bool any = false;
+    if (fMirTxt && !fMirror.plugged()) { fMirTxt = false; primeAll(); any = true; }   /* unplugged: this computer's own lists again */
     if (fMirror.takeState(fStateIn) && !fStateIn.empty()) {
         engSet("state", fStateIn.c_str());
+        fMirTxt = true;
         primeAll();
+        for (int i = 0; i < VG_NEXP; i++) {   /* the Force's own numbers for its files */
+            if (VG_PARS[i].kind == VG_TRIG || !foreign(VG_PARS[i].eng)) continue;
+            const std::string k = std::string("\ng ") + VG_PARS[i].key + " ";
+            const size_t at = fStateIn.find(k);
+            if (at != std::string::npos) fValues[i].store((float)atoi(fStateIn.c_str() + at + k.size()), std::memory_order_relaxed);
+        }
         any = true;
+    }
+    if (fMirTxt) {
+        std::string t;
+        for (int k = 0; k < MIR_NTXT; k++) {
+            if (!fMirror.takeText(k, t)) continue;
+            any = true;
+            if (k < MIR_TXT_SMP) {   /* the lists' rows: samples A to D, files (the presets are the same on both sides) */
+                if (k / VG_PICK_ROWS < VG_NPICK) { spin_lock(fTextLock); setTextLocked(fRows[k / VG_PICK_ROWS][k % VG_PICK_ROWS], t.c_str()); spin_unlock(fTextLock); }
+            } else if (k < MIR_TXT_SMPV) engSet("smp_name", (std::string(1, (char)('a' + k - MIR_TXT_SMP)) + " " + t).c_str());
+            else if (k == MIR_TXT_FILE) engSet("file_name", t.c_str());
+            else {
+                const int par = k == MIR_TXT_FILEV ? P_FILE : k == MIR_TXT_SLOT ? P_USER_SLOT : P_SMP_A + k - MIR_TXT_SMPV;
+                for (int s = 0; s < VG_NTEXT; s++)
+                    if (VG_PARS[VG_TEXT_PARS[s]].eng == par) { spin_lock(fTextLock); setTextLocked(fTexts[s], t.c_str()); spin_unlock(fTextLock); }
+            }
+        }
     }
     if (fMirror.takeDeltas(fDeltas)) {
         char b[48];
         for (const MirrorClient::Delta &d : fDeltas) {
             if (d.idx >= NP) continue;
             snprintf(b, sizeof b, "%.9g", (double)d.val);
-            engSet(VP[d.idx].key, b);
+            if (!foreign(d.idx)) engSet(VP[d.idx].key, b);
             const int e = VG_ENG2EXP[d.idx];
             if (e >= 0 && VG_PARS[e].kind != VG_TRIG) fValues[e].store(d.val, std::memory_order_relaxed);
         }
@@ -278,11 +356,11 @@ void VaderPlugin::initParameter(uint32_t index, Parameter &p) {
     } else if (P.isint) {
         p.hints |= kParameterIsInteger;
         if ((int)index == VGP_PRESET) {
-            p.enumValues.count = 16;
+            p.enumValues.count = VG_NPRESET;
             p.enumValues.restrictedMode = true;
-            p.enumValues.values = new ParameterEnumerationValue[16];
+            p.enumValues.values = new ParameterEnumerationValue[VG_NPRESET];
             p.enumValues.deleteLater = true;
-            for (int i = 0; i < 16; i++) {
+            for (int i = 0; i < VG_NPRESET; i++) {
                 p.enumValues.values[i].label = fPresetNames[i].c_str();
                 p.enumValues.values[i].value = (float)i;
             }
@@ -291,7 +369,7 @@ void VaderPlugin::initParameter(uint32_t index, Parameter &p) {
 }
 
 void VaderPlugin::initProgramName(uint32_t index, String &name) {
-    name = index < 16 ? fPresetNames[index].c_str() : "PRESET";
+    name = index < VG_NPRESET ? fPresetNames[index].c_str() : "PRESET";
 }
 
 void VaderPlugin::initState(uint32_t, State &state) {
@@ -312,22 +390,25 @@ void VaderPlugin::setParameterValue(uint32_t index, float value) {
     std::lock_guard<std::mutex> g(fMutex);
     char b[48];
     if (P.kind == VG_TRIG) {
-        const bool rise = value > 0.5f && fTrigState[index] <= 0.5f;   /* a press is the rise; holding it fires once */
+        /* a press is the rise. 0.11.1: the value read back is always 0 (a saved project must not hold a pressed button), so a host
+         * that never sends the release still gets its next press through: after a pause */
+        const auto now = std::chrono::steady_clock::now();
+        const bool rise = value > 0.5f && (fTrigState[index] <= 0.5f || now - fTrigAt[index] > std::chrono::milliseconds(300));
         fTrigState[index] = value;
-        fValues[index].store(value, std::memory_order_relaxed);
+        fTrigAt[index] = now;
         if (rise) {
-            engSet(P.key, "1");
+            if (!(fMirTxt && listKey(P.key))) engSet(P.key, "1");
             pollLocked();
             if (fExp2Eng[index] >= 0) fMirror.sendFire((uint16_t)fExp2Eng[index]);   /* PLUG: the Force presses it too */
         }
         return;
     }
     snprintf(b, sizeof b, "%.9g", (double)value);
-    engSet(P.key, b);
+    if (!(fMirTxt && foreign(P.eng))) engSet(P.key, b);
     fValues[index].store(value, std::memory_order_relaxed);
     if (fExp2Eng[index] >= 0) fMirror.sendSet((uint16_t)fExp2Eng[index], value);   /* PLUG: and on the Force */
     /* these change the values the others show (a corner's or timbre's sound, a preset's everything) */
-    if ((int)index == VGP_TIMBRE || (int)index == VGP_CORNER || (int)index == VGP_PRESET
+    if ((int)index == VGP_TIMBRE || (int)index == VGP_CORNER || (int)index == VGP_PRESET || (int)index == VGP_FILE
         || ((int)index >= VGP_ATTACK && (int)index <= VGP_RELEASE) || !strncmp(P.key, "f_", 2)) pollLocked();   /* 0.10.5: a corner's line writes that corner's own parameter too */
     bumpVersion();
 }
@@ -347,10 +428,13 @@ String VaderPlugin::getState(const char *key) const {
     return String(buf.c_str());
 }
 
+/* 0.11.1: the state text is everything there is to know, so what a host saved beside it (every parameter's value, buttons caught
+ * pressed among them) is not applied after it: third_party/DPF, DISTRHO_PLUGIN_STATE_IS_EVERYTHING */
 void VaderPlugin::setState(const char *key, const char *value) {
     if (!fInst || strcmp(key, "engine") != 0 || !value || !*value) return;
     std::lock_guard<std::mutex> g(fMutex);
     engSet("state", value);
+    for (auto &t : fTrigState) t = 0;
     primeAll();
 }
 

@@ -201,6 +201,7 @@ int main(void) {
         E->get_param(s, "file_display", d, sizeof d);
         char name[128];
         snprintf(name, sizeof name, "%s", d);
+        double shape0 = getp(s, "shape");
         setp(s, "load", 1);
         for (int k = 0; k < 200; k++) {
             usleep(5000);
@@ -211,8 +212,8 @@ int main(void) {
         E->get_param(s, "shape_display", sd, sizeof sd);
         /* 0.10.7: a picture (PNG, JPG) is the IMAGE only and leaves the shape alone; an SVG or OBJ becomes the USER shape */
         int pic = strstr(name, ".png") || strstr(name, ".jpg") || strstr(name, ".PNG") || strstr(name, ".JPG");
-        if (pic) CHECK(!strcmp(d, "LOADED (IMAGE)") && getp(s, "shape") != 15, "load %-14s -> %s (%s, picture: shape kept)", name, d, sd);
-        else CHECK(!strcmp(d, "LOADED") && getp(s, "shape") == 15, "load %-14s -> %s (%s)", name, d, sd);
+        if (pic) CHECK(!strcmp(d, name) && getp(s, "shape") == shape0, "load %-14s -> %s (%s, picture: shape kept)", name, d, sd);
+        else CHECK(!strcmp(d, name) && getp(s, "shape") == 15, "load %-14s -> %s (%s)", name, d, sd);
         chord(s, 1);
         level_t a = run(s, 100);
         chord(s, 0);

@@ -20,7 +20,7 @@ jobs:
         run: |
           sudo apt-get update
           sudo apt-get install -y cmake g++ libx11-dev libxext-dev libxrandr-dev libxcursor-dev libxinerama-dev libgl1-mesa-dev pkg-config
-          pip install pillow numpy
+          pip install pillow numpy cairocffi opencv-python-headless
       - name: Build
         run: desktop/build.sh linux
       - name: "Host test (VST2 identity, parameters, timing at 4 rates, state, CPU)"
@@ -40,7 +40,7 @@ jobs:
         run: |
           sudo apt-get update
           sudo apt-get install -y cmake g++-mingw-w64-x86-64-posix gcc-mingw-w64-x86-64-posix
-          pip install pillow numpy
+          pip install pillow numpy cairocffi opencv-python-headless
       - name: Build (mingw-w64 cross-compile, statically linked)
         run: desktop/build.sh windows
       - name: Package
@@ -58,7 +58,7 @@ jobs:
         run: |
           sudo apt-get update
           sudo apt-get install -y cmake g++-mingw-w64-i686-posix gcc-mingw-w64-i686-posix
-          pip install pillow numpy
+          pip install pillow numpy cairocffi opencv-python-headless
       - name: Build (mingw-w64 i686 cross-compile, statically linked)
         run: desktop/build.sh windows32
       - name: Package

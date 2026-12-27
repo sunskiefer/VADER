@@ -1,7 +1,9 @@
-/* VADER desktop plugin: the window (DPF + NanoVG, OpenGL). The layout is the Force's six pages (tools/vader_skin.py,
+/* VADER desktop plugin: the window (DPF + NanoVG, OpenGL). The layout is the Force's pages (tools/vader_skin.py,
  * through desktop/gen/vader_gen.h) in a 1280 x 628 space under a tab row, scaled to the window; the orbit screen is
  * drawn here in full quality from the engine's live view (the same drawing as the companion page, web/index.html,
- * with real glow). Everything the user changes goes to the host as a parameter edit. */
+ * with real glow). 0.11.0: the look is the Force's too: each page's slab, slots and caps are one picture made by the same
+ * code (tools/vader_look.py); the words, the lights and the handles are drawn over it here, sharp at any window size.
+ * Everything the user changes goes to the host as a parameter edit. */
 #include <climits>
 #include "DistrhoUI.hpp"
 #include "VaderPlugin.hpp"
@@ -24,11 +26,14 @@ static const float TAU_ = 6.28318530718f;
 static inline float clampf(float x, float a, float b) { return x < a ? a : x > b ? b : x; }
 
 struct Col { uint8_t r, g, b; };
-static const Col ACCENT = {58, 160, 255}, TRACK = {34, 68, 108}, INK = {255, 255, 255}, INK_DIM = {232, 236, 242},
-                 CYAN = {125, 252, 255};
+static const Col ACCENT = {58, 160, 255}, INK = {255, 255, 255}, INK_DIM = {236, 238, 240}, CAPTION = {185, 190, 196},
+                 CYAN = {125, 252, 255}, LIGHT = {42, 146, 255}, HOT = {128, 196, 255};
 static const Col PATH_COLS[6] = {{255, 225, 74}, {255, 176, 32}, {255, 128, 26}, {255, 84, 40}, {255, 52, 90}, {255, 60, 170}};
 static const Col ORB_COLS[6] = {{70, 120, 255}, {60, 175, 255}, {125, 252, 255}, {90, 255, 200}, {110, 255, 140}, {190, 255, 90}};
+static const float EM = 1.26f;   /* the drawing library sizes a font from its top to its bottom; the pages use its true size */
+static const int PRESET_COLS = 5, PRESET_ROWS = 12, PRESET_SHEET = PRESET_COLS * PRESET_ROWS;
 static const int PICK_BAR = 34, PICK_RH = 36;   /* 0.10.3: the pick list's scrollbar width and row height */
+static Color rgba_(int r, int g, int b, int a) { return Color(r, g, b, (float)a / 255.f); }   /* all four 0..255 */
 static int colStep(float s) { return std::max(0, std::min(5, (int)floorf(s * 6))); }
 
 class VaderUI : public UI {
@@ -36,11 +41,10 @@ public:
     VaderUI() : UI(VG_CANVAS_W, VG_CANVAS_H) {
         setGeometryConstraints(VG_CANVAS_W / 2, VG_CANVAS_H / 2, true);
         fP = static_cast<VaderPlugin *>(getPluginInstancePointer());
+        if (fP) fP->uiShare();   /* 0.11.1: the screen page for phones and tablets */
         int n = 0;
-        const unsigned char *d = vg_font_bold(&n);
-        fBold = createFontFromMemory("vader-bold", d, (uint)n, false);
-        d = vg_font_semi(&n);
-        fSemi = createFontFromMemory("vader-semi", d, (uint)n, false);
+        const unsigned char *d = vg_font(&n);
+        fBold = createFontFromMemory("vader", d, (uint)n, false);
         memset(fv, 0, sizeof fv);
         for (int i = 0; i < VG_NEXP; i++) fv[i] = VG_PARS[i].def;
         memset(&fView, 0, sizeof fView);
@@ -54,9 +58,10 @@ protected:
         if (index < (uint32_t)VG_NEXP) fv[index] = value;
     }
     void uiIdle() override {
-        if (fP) fP->uiPoll();
+        if (fP) { fP->uiPoll(); followPages(); }
         repaint();
     }
+    void uiFileBrowserSelected(const char *filename) override { if (fP && filename) fP->uiPickedFile(filename); }
     void onNanoDisplay() override;
     bool onMouse(const MouseEvent &) override;
     bool onMotion(const MotionEvent &) override;
@@ -77,7 +82,7 @@ protected:
         }
         if (ev.press && ev.key == 27 && fPop.open) { fPop.open = false; return true; }
         if (ev.press && !fPop.open && (ev.key == kKeyLeft || ev.key == kKeyRight)) {   /* 0.8: arrow keys turn the pages */
-            fPage = (fPage + (ev.key == kKeyRight ? 1 : VG_NPAGES - 1)) % VG_NPAGES;
+            openPage((fPage + (ev.key == kKeyRight ? 1 : VG_NPAGES - 1)) % VG_NPAGES);
             repaint();
             return true;
         }
@@ -105,11 +110,23 @@ private:
         int pick = -1;        /* 0.10.3: >= 0: the corner's sample pick list (rows from the engine, a scrollbar) */
         bool barDrag = false;
         int n = 0, cols = 2, ow = 150, oh = 40;
+        int first = 0;        /* 0.11.0: the preset list turns in sheets of PRESET_SHEET */
         float lx = 0, ly = 0, pw = 0, ph = 0;
     };
 
     VaderPlugin *fP;
-    FontId fBold, fSemi;
+    FontId fBold;
+    /* 0.11.0: the pages' pictures: the last few shown stay loaded */
+    struct Pic { std::string name; NanoImage img; unsigned used = 0; };
+    Pic fPics[4];
+    NanoImage fHandle, fHandleSmall, fHandleFader;
+    unsigned fPicClock = 0;
+    void loadPic(NanoImage &into, const char *name) {
+        int n = 0;
+        const unsigned char *d = vg_pic(name, &n);
+        if (d) into = createImageFromMemory(d, (uint)n, IMAGE_GENERATE_MIPMAPS);
+    }
+    const NanoImage &pagePic(int page);
     float fv[VG_NEXP];
     int fPage = 0;
     unsigned fFrame = 0;   // draws so far (the dotted cloud's slow turn)
@@ -123,6 +140,40 @@ private:
     float fReadLine = 0;
     ovl_view_t fView;
     int fPgSeen = INT_MIN;
+    int fForcePage = -1;         /* PLUG: the page the Force showed last */
+    void followPages() {
+        /* 0.8: MIDI CC 22 / 23 turn the pages; 0.11.1: whatever page is shown (it was looked at only while the orbit screen was) */
+        const bool plugged = fP->mirror().plugged();
+        ovl_view_t v;
+        overlay_t *bus = fP->uiViewBus();
+        if (!bus) return;
+        overlay_read_view(bus, &v);
+        if (bus != fPgBus) { fPgBus = bus; fPgSeen = v.pgctr; }
+        if (v.pgctr != fPgSeen) {
+            const int d = v.pgctr - fPgSeen;
+            fPgSeen = v.pgctr;
+            openPage(((fPage + d) % VG_NPAGES + VG_NPAGES) % VG_NPAGES);
+        }
+        /* 0.11.1, PLUG: the Force turned to another page: so does this window (the first pages are the same ones here) */
+        const int p = plugged ? fP->mirror().page() : -1;
+        /* 0.11.2: while the Force turns to the page opened here, the pages it passes don't turn this window back */
+        if (fAsked >= 0 && (p == fAsked || getTime() > fAskedTill || !plugged)) fAsked = -1;
+        if (p >= 0 && p != fForcePage && p < VG_NPAGES - 1 && fAsked < 0) turnTo(p);
+        if (p >= 0 || !plugged) fForcePage = p;
+    }
+    int fAsked = -1;             /* PLUG: the page asked of the Force, till it shows it or the time is up */
+    double fAskedTill = 0;
+    static double getTime() { return std::chrono::duration<double>(std::chrono::steady_clock::now().time_since_epoch()).count(); }
+    void openPage(int page) {    /* 0.11.2: a page opened here: on the Force too (the last one, SCREEN, is only here) */
+        turnTo(page);
+        if (!fP || !fP->mirror().plugged()) return;
+        if (page >= VG_NPAGES - 1) { fAsked = -1; return; }
+        fAsked = page;
+        fAskedTill = getTime() + 4;
+        fP->mirror().sendPage(page);
+    }
+    void turnTo(int page) { if (page != fPage) { fPage = page; fPop.open = false; if (fDrag.on) { endEdit(fDrag.b); fDrag.on = false; } } }
+    overlay_t *fPgBus = nullptr;
     ovl_shape_t fShape;
     unsigned fShapeVer;
     overlay_t *fBusSeen = nullptr;
@@ -225,33 +276,44 @@ private:
         const int n = std::max(1, (int)c.nlab);
         if (c.vertical) return {(float)c.x, (float)(c.y + slot * (c.h + 6)), (float)c.w, (float)c.h};
         const float rw = (c.w - 6.f * (n - 1)) / n;
-        return {c.x + slot * (rw + 6), (float)c.y, rw, (float)c.h};
+        return {(float)lrintf(c.x + slot * (rw + 6)), (float)c.y, (float)(int)rw, (float)c.h};   /* whole pixels, as the picture has them */
     }
-    /* hline: the line's length and the value's width */
-    float lineLen(const VgCtl &c) const { return c.w - (c.big ? 64 : 56) - 4; }
+    /* a line control's slot (tools/vader_skin.py line_geo) */
+    struct Slot { float x0, x1, y; bool small; };
+    static Slot slotOf(const VgCtl &c) {
+        if (c.w < 100) return {c.x + 5.f, c.x + 30.f, c.y + 36.f, true};
+        return {c.x + 4.f, c.x + c.w - (c.w > 150 ? 72.f : 62.f), c.y + (c.big ? 42.f : 38.f), false};
+    }
+    float lineLen(const VgCtl &c) const { const Slot q = slotOf(c); return q.x1 - q.x0; }
+    static float faderY0(const VgCtl &c) { return c.y + 37.f; }
+    static float faderY1(const VgCtl &c) { return c.y + 139.f; }
 
     /* ---- drawing helpers */
     void colr(Col c, int a = 255) { fillColor(c.r, c.g, c.b, a); }
     void strk(Col c, int a, float w) { strokeColor(c.r, c.g, c.b, a); strokeWidth(w); }
-    void text_(float x, float y, const char *s, float size, int align, Col c, int a = 255, bool bold = true) {
-        fontFaceId(bold ? fBold : fSemi);
-        fontSize(size);
+    void text_(float x, float y, const char *s, float size, int align, Col c, int a = 255) {
+        if (!s || !*s) return;
+        fontFaceId(fBold);
+        fontSize(size * EM);
+        textLetterSpacing(.4f);
         textAlign(align);
         colr(c, a);
         text(x, y, s, nullptr);
     }
-    float textW(const char *s, float size, bool bold = true) {
-        fontFaceId(bold ? fBold : fSemi);
-        fontSize(size);
+    float textW(const char *s, float size) {
+        if (!s || !*s) return 0;
+        fontFaceId(fBold);
+        fontSize(size * EM);
+        textLetterSpacing(.4f);
         Rectangle<float> b;
         textBounds(0, 0, s, nullptr, b);
         return b.getWidth();
     }
     /* a label that shrinks to fit */
-    void fitText(float x, float y, float maxW, const char *s, float size, int align, Col c, int a = 255, bool bold = true) {
+    void fitText(float x, float y, float maxW, const char *s, float size, int align, Col c, int a = 255) {
         float sz = size;
-        while (sz > 13 && textW(s, sz, bold) > maxW) sz -= 1;
-        text_(x, y, s, sz, align, c, a, bold);
+        while (sz > 14 && textW(s, sz) > maxW) sz -= 1;
+        text_(x, y, s, sz, align, c, a);
     }
     void glowLine(float x0, float y0, float x1, float y1, Col c, float w, float strength = 1.f) {
         NVGcontext *ctx = getContext();
@@ -272,36 +334,94 @@ private:
         strk(c, (int)(255 * strength), w);
         stroke();
     }
-    void drawButton(const R &r, const char *label, bool on, bool hover, float size = 19) {
-        beginPath();
-        roundedRect(r.x + 3, r.y + 3, r.w - 6, r.h - 6, 9);
-        fillColor(0, 0, 0, hover ? 150 : 215);
-        fill();
-        if (on) {
-            NVGcontext *ctx = getContext();
-            nvgGlobalCompositeBlendFunc(ctx, NVG_SRC_ALPHA, NVG_ONE);
-            for (int i = 0; i < 2; i++) {
-                beginPath();
-                roundedRect(r.x + 3, r.y + 3, r.w - 6, r.h - 6, 9);
-                strk(ACCENT, i ? 70 : 36, i ? 4.f : 9.f);
-                stroke();
-            }
-            nvgGlobalCompositeOperation(ctx, NVG_SOURCE_OVER);
+    /* ---- the light under a slot, and the handles (the slot itself is in the page's picture) */
+    void lightBar(float x, float y, float w, float h, bool vertical) {
+        if (w <= 0 || h <= 0) return;
+        NVGcontext *ctx = getContext();
+        nvgGlobalCompositeBlendFunc(ctx, NVG_SRC_ALPHA, NVG_ONE);
+        const float fe[2] = {9, 26};
+        const int al[2] = {92, 40};
+        for (int i = 0; i < 2; i++) {
+            const float g = fe[i] * .8f;
+            beginPath();
+            rect(x - g, y - g, w + 2 * g, h + 2 * g);
+            fillPaint(boxGradient(x, y, w, h, 2.5f, fe[i], rgba_(LIGHT.r, LIGHT.g, LIGHT.b, al[i]), rgba_(LIGHT.r, LIGHT.g, LIGHT.b, 0)));
+            fill();
         }
+        nvgGlobalCompositeOperation(ctx, NVG_SOURCE_OVER);
         beginPath();
-        roundedRect(r.x + 3, r.y + 3, r.w - 6, r.h - 6, 9);
-        const Col bc = on ? ACCENT : (hover ? Col{70, 120, 180} : TRACK);
-        strk(bc, 255, 2);
-        stroke();
-        if (label && *label) fitText(r.x + r.w / 2, r.y + r.h / 2 + 1, r.w - 18, label, size, ALIGN_CENTER | ALIGN_MIDDLE, on ? INK : INK_DIM);
-    }
-    void drawWindowBox(const R &r) {
-        beginPath();
-        roundedRect(r.x, r.y, r.w, r.h, 9);
-        fillColor(0, 0, 0, 215);
+        roundedRect(x, y, w, h, 2.5f);
+        if (vertical) fillPaint(linearGradient(x, 0, x + w, 0, rgba_(40, 120, 215, 255), rgba_(HOT.r, HOT.g, HOT.b, 255)));
+        else fillPaint(linearGradient(0, y - .5f, 0, y + h * .75f, rgba_(24, 84, 160, 255), rgba_(HOT.r, HOT.g, HOT.b, 255)));   /* the slot's upper lip shades it */
         fill();
-        strk(TRACK, 255, 2);
+    }
+    void lightH(float x0, float x1, float y, float n) { if (n > 0.002f) lightBar(x0 - 2.8f, y - 2.4f, (x1 - x0) * n + 2.8f, 4.8f, false); }
+    void sprite(const NanoImage &im, float cx, float cy, float w, float h, float ax, float ay) {
+        if (!im.isValid()) return;
+        beginPath();
+        rect(cx - ax, cy - ay, w, h);
+        fillPaint(imagePattern(cx - ax, cy - ay, w, h, 0, im, 1.f));
+        fill();
+    }
+    void handleH(float x, float y, bool small) {
+        if (small) sprite(fHandleSmall, x, y, 40, 40, 20, 20);
+        else sprite(fHandle, x, y, 48, 48, 24, 24);
+    }
+    /* a button's light in the channel round its cap; the cap is in the picture */
+    void ringLight(const R &r) {
+        const float x = r.x + 1.5f, y = r.y + 1.5f, w = r.w - 3, h = r.h - 3;
+        NVGcontext *ctx = getContext();
+        nvgGlobalCompositeBlendFunc(ctx, NVG_SRC_ALPHA, NVG_ONE);
+        const float ws[3] = {11, 7, 4.5f};
+        const int al[3] = {16, 30, 46};
+        for (int i = 0; i < 3; i++) {
+            beginPath();
+            roundedRect(x, y, w, h, h / 2);
+            strk(LIGHT, al[i], ws[i]);
+            stroke();
+        }
+        nvgGlobalCompositeOperation(ctx, NVG_SOURCE_OVER);
+        beginPath();
+        roundedRect(x, y, w, h, h / 2);
+        strokePaint(linearGradient(0, y, 0, y + h, rgba_(84, 164, 246, 255), rgba_(28, 98, 184, 255)));
+        strokeWidth(1.7f);
         stroke();
+    }
+    void capShade(const R &r, bool hover, bool down) {
+        if (!hover && !down) return;
+        beginPath();
+        roundedRect(r.x + 3, r.y + 3, r.w - 6, r.h - 6, (r.h - 6) / 2);
+        if (down) fillColor(0, 0, 0, 70); else fillColor(255, 255, 255, 12);
+        fill();
+    }
+    /* a whole button, for the lists (their caps are not in a picture) */
+    void drawCap(const R &r) {
+        const float x = r.x + 3, y = r.y + 3, w = r.w - 6, h = r.h - 6;
+        beginPath();
+        roundedRect(x - 1.5f, y - 1.5f, w + 3, h + 3, (h + 3) / 2);
+        strk(Col{6, 6, 7}, 255, 4.5f);
+        stroke();
+        beginPath();
+        roundedRect(x, y, w, h, h / 2);
+        fillPaint(linearGradient(0, y, 0, y + h, rgba_(40, 40, 42, 255), rgba_(24, 24, 25, 255)));
+        fill();
+        beginPath();
+        roundedRect(x + .6f, y + .6f, w - 1.2f, h - 1.2f, h / 2);
+        strokePaint(linearGradient(0, y, 0, y + h, rgba_(255, 255, 255, 40), rgba_(255, 255, 255, 0)));
+        strokeWidth(1);
+        stroke();
+    }
+    void drawButton(const R &r, const char *label, bool on, bool hover, float size = 20, bool cap = false) {
+        if (cap) drawCap(r);
+        capShade(r, hover, false);
+        if (on) ringLight(r);
+        if (!label || !*label) return;
+        if (on) {   /* the word lit */
+            fontBlur(5);
+            fitText(r.x + r.w / 2, r.y + r.h / 2 + 1, r.w - 22, label, size, ALIGN_CENTER | ALIGN_MIDDLE, ACCENT);
+            fontBlur(0);
+        }
+        fitText(r.x + r.w / 2, r.y + r.h / 2 + 1, r.w - 22, label, size, ALIGN_CENTER | ALIGN_MIDDLE, on ? INK : INK_DIM);
     }
 
     /* ---- the controls */
@@ -311,8 +431,16 @@ private:
     void drawScreen(const R &r);
     void drawEnv(const R &r);
     void drawPopup();
+    static R sheetBtn(const Pop &p, int j) { return {j ? p.lx + p.pw - 7 - 200 : p.lx + 7, p.ly + p.ph - 47, 200, 40}; }
+    void turnSheet(int dir) {
+        const int f = fPop.first + dir * PRESET_SHEET;
+        if (f < 0 || f >= VG_NPRESET) return;
+        fPop.first = f;
+        fPop.n = std::min(PRESET_SHEET, VG_NPRESET - f);
+    }
     R pickBar(const Pop &p) const { return {p.lx + p.pw - 7 - PICK_BAR, p.ly + 7, (float)PICK_BAR, (float)(VG_PICK_ROWS * PICK_RH - 2)}; }
     R pickBtn(const Pop &p, int j) const { const float aw = (float)((int)(p.pw - 14 - 12) / 3); return {p.lx + 7 + j * (aw + 6), p.ly + 7 + VG_PICK_ROWS * PICK_RH + 4, aw, 40}; }
+    R pickAdd(const Pop &p) const { return {p.lx + 7, p.ly + p.ph - 47, p.pw - 14, 40}; }   /* 0.11.1: ADD FOLDER */
     void pickScrollTo(const Pop &p, float frac) { Bind b; b.n = 1; b.par[0] = VG_PICK_SCROLL[p.pick]; beginEdit(b); setBound(b, 100.f * std::min(1.f, std::max(0.f, frac))); endEdit(b); }
     void prepareScreenData();
     void project(float rot, float yaw, float tilt);
@@ -364,12 +492,6 @@ void VaderUI::prepareScreenData() {
     if (!bus) return;
     if (bus != fBusSeen) { fBusSeen = bus; fShapeVer = ~0u; }   /* PLUG switched between this engine's screen and the Force's: its shape, whatever its version number */
     overlay_read_view(bus, &fView);
-    if (fPgSeen == INT_MIN) fPgSeen = fView.pgctr;
-    if (fView.pgctr != fPgSeen) {   // 0.8: MIDI CC 22 / 23 turn the pages
-        const int d = fView.pgctr - fPgSeen; fPgSeen = fView.pgctr;
-        fPage = ((fPage + d) % VG_NPAGES + VG_NPAGES) % VG_NPAGES;
-        repaint();
-    }
     const unsigned ver = overlay_shape_version(bus);
     if (ver != fShapeVer && !(ver & 1)) {
         overlay_read_shape(bus, &fShape);
@@ -397,10 +519,6 @@ void VaderUI::drawScreen(const R &r) {
     roundedRect(r.x, r.y, r.w, r.h, 12);
     fillColor(0, 0, 0, 255);
     fill();
-    strk(TRACK, 255, 2);
-    beginPath();
-    roundedRect(r.x, r.y, r.w, r.h, 12);
-    stroke();
     save();
     intersectScissor(r.x, r.y, r.w, r.h);
     prepareScreenData();
@@ -585,7 +703,7 @@ void VaderUI::drawScreen(const R &r) {
             const float x0 = r.x + 14 + i * ((r.w - 28) / 4), w = (r.w - 28) / 4 - 14;
             beginPath();
             rect(x0 + 18, by, w - 18, bh);
-            fillColor(40, 60, 90, 205);
+            fillColor(38, 40, 44, 205);
             fill();
             const float wv = clampf(fView.w[i], 0, 1);
             if (wv > 0.002f) {
@@ -619,21 +737,29 @@ void VaderUI::drawEnv(const R &r) {
     };
     save();
     intersectScissor(r.x, r.y, r.w, r.h);
-    beginPath();
-    for (int i = 0; i <= 160; i++) {
-        const float u = tot * i / 160.f;
-        const float X = r.x + 8 + (r.w - 16) * i / 160.f, Y = r.y + r.h - 6 - env(u) * (r.h - 12);
-        if (i) lineTo(X, Y); else moveTo(X, Y);
+    for (int under = 1; under >= 0; under--) {
+        beginPath();
+        for (int i = 0; i <= 160; i++) {
+            const float u = tot * i / 160.f;
+            const float X = r.x + 12 + (r.w - 24) * i / 160.f, Y = r.y + r.h - 9 - env(u) * (r.h - 18);
+            if (i) lineTo(X, Y); else moveTo(X, Y);
+        }
+        if (!under) break;
+        lineTo(r.x + r.w - 12, r.y + r.h - 7);
+        lineTo(r.x + 12, r.y + r.h - 7);
+        closePath();
+        fillPaint(linearGradient(0, r.y + 6, 0, r.y + r.h - 7, rgba_(ACCENT.r, ACCENT.g, ACCENT.b, 80), rgba_(ACCENT.r, ACCENT.g, ACCENT.b, 0)));
+        fill();
     }
     NVGcontext *ctx = getContext();
     lineJoin(NanoVG::ROUND);
     lineCap(NanoVG::ROUND);
     nvgGlobalCompositeBlendFunc(ctx, NVG_SRC_ALPHA, NVG_ONE);
-    const float ws[3] = {9, 5, 3};
+    const float ws[3] = {9, 5, 2};
     const int al[3] = {26, 60, 255};
     for (int pass = 0; pass < 3; pass++) {
         if (pass == 2) nvgGlobalCompositeOperation(ctx, NVG_SOURCE_OVER);
-        strk(pass == 2 ? Col{216, 236, 255} : ACCENT, al[pass], ws[pass]);
+        strk(pass == 2 ? Col{169, 214, 255} : ACCENT, al[pass], ws[pass]);
         stroke();
     }
     nvgGlobalCompositeOperation(ctx, NVG_SOURCE_OVER);
@@ -647,22 +773,25 @@ void VaderUI::drawCtl(const VgCtl &c) {
     char val[96];
     switch (c.kind) {
     case VGK_TITLE: {
-        text_(c.x, c.y + 9, c.label, 18, ALIGN_LEFT | ALIGN_MIDDLE, ACCENT);
-        const float tw = textW(c.label, 18);
-        if (c.w > tw + 16) {
-            beginPath();
-            moveTo(c.x + tw + 10, c.y + 10.5f);
-            lineTo(c.x + c.w, c.y + 10.5f);
-            strk(TRACK, 255, 1);
-            stroke();
-        }
+        const bool full = strlen(c.label) >= 40;   /* the longest title fills its place */
+        fontBlur(4);
+        text_(c.x, c.y + 9, c.label, 19, ALIGN_LEFT | ALIGN_MIDDLE, ACCENT, 130);
+        fontBlur(0);
+        if (full) fitText(c.x, c.y + 9, c.w, c.label, 19, ALIGN_LEFT | ALIGN_MIDDLE, ACCENT);
+        else text_(c.x, c.y + 9, c.label, 19, ALIGN_LEFT | ALIGN_MIDDLE, ACCENT);
+        const float tw = textW(c.label, 19) + 12;
+        if (c.w > tw + 6)
+            for (int i = 0; i < 2; i++) {   /* a groove */
+                beginPath();
+                rect(c.x + tw, c.y + 7.5f + i, c.w - tw, 1);
+                if (i) fillColor(255, 255, 255, 26); else fillColor(0, 0, 0, 255);
+                fill();
+            }
         break;
     }
-    case VGK_TEXT: {
-        const Col col = {(uint8_t)(c.colour >> 16), (uint8_t)(c.colour >> 8), (uint8_t)c.colour};
-        text_(c.x, c.y + c.size * 0.55f, c.label, (float)c.size, ALIGN_LEFT | ALIGN_MIDDLE, col);
+    case VGK_TEXT:
+        text_(c.x, c.y, c.label, (float)c.size, (c.big ? ALIGN_CENTER : ALIGN_LEFT) | ALIGN_MIDDLE, INK_DIM);
         break;
-    }
     case VGK_LIVETEXT: {   // 0.8: the name of a mode knob follows the mode and the layer
         char nm[48] = "";
         if (c.aux >= 200) break;   // the CPU readout is the Force's; a computer's host has its own meter
@@ -677,7 +806,7 @@ void VaderUI::drawCtl(const VgCtl &c) {
                 else snprintf(nm, sizeof nm, "L%d K%d", layer + 1, c.aux);
             }
         }
-        fitText(c.x, c.y + 13, c.w - 8, nm, 22.f, ALIGN_LEFT | ALIGN_MIDDLE, INK);
+        fitText(c.x, c.y + 14, c.w - 8, nm, 22.f, ALIGN_LEFT | ALIGN_MIDDLE, INK);
         break;
     }
     case VGK_ENVWIN:
@@ -689,39 +818,33 @@ void VaderUI::drawCtl(const VgCtl &c) {
     case VGK_HLINE: {
         const Bind b = bindOf(c);
         if (!b.n) break;
-        const float vw = c.big ? 64.f : 56.f, ly = c.big ? 32.f : 30.f, lpx = c.big ? 22.f : 18.f, vpx = c.big ? 26.f : 22.f;
+        const Slot q = slotOf(c);
+        const float n = normOf(b);
         char lab[96];
         if (c.front || (c.par >= VGP_ATTACK && c.par <= VGP_RELEASE))   /* 0.10.4: the envelope lines are the selected corner's too */
             snprintf(lab, sizeof lab, "%s  [%s]", c.label, VG_CORNER_NAME[corner()]);
         else snprintf(lab, sizeof lab, "%s", c.label);
-        fitText(c.x, c.y + 13, c.w - vw - 6, lab, lpx, ALIGN_LEFT | ALIGN_MIDDLE, INK);
         valueText(b, val, sizeof val);
-        fitText(c.x + c.w, c.y + (c.big ? 33.f : 31.f), vw + 4, val, vpx, ALIGN_RIGHT | ALIGN_MIDDLE, INK, 255, false);
-        const float len = lineLen(c), yy = c.y + ly, n = normOf(b);
-        beginPath();
-        moveTo(c.x + 2, yy);
-        lineTo(c.x + len, yy);
-        lineCap(NanoVG::ROUND);
-        strk(TRACK, 255, 2);
-        stroke();
-        if (n > 0.004f) glowLine(c.x + 3, yy, c.x + 3 + (len - 6) * n, yy, ACCENT, c.big ? 5.f : 4.f);
+        if (q.small) {
+            text_(c.x + 2, c.y + 11, lab, 19, ALIGN_LEFT | ALIGN_MIDDLE, INK_DIM);
+            text_(c.x + 62, c.y + 35, val, 22, ALIGN_RIGHT | ALIGN_MIDDLE, INK);
+        } else {
+            fitText(c.x, c.y + (c.big ? 14.f : 12.f), c.w, lab, c.big ? 22.f : 20.f, ALIGN_LEFT | ALIGN_MIDDLE, INK_DIM);
+            fitText(c.x + c.w, c.y + 37, 66, val, c.big ? 26.f : 24.f, ALIGN_RIGHT | ALIGN_MIDDLE, INK);
+        }
+        lightH(q.x0, q.x1, q.y, n);
+        handleH(q.x0 + (q.x1 - q.x0) * n, q.y, q.small);
         break;
     }
     case VGK_FADER: {
         const Bind b = bindOf(c);
         if (!b.n) break;
-        const float fh = 120, top = c.y + (c.big ? 30.f : 28.f), cx = c.x + c.w / 2.f;
-        fitText(c.x + c.w / 2, c.y + 12, c.w - 2, c.label, c.big ? 20.f : 17.f, ALIGN_CENTER | ALIGN_MIDDLE, INK);
-        beginPath();
-        moveTo(cx, top + 2);
-        lineTo(cx, top + fh - 3);
-        lineCap(NanoVG::ROUND);
-        strk(TRACK, 255, 2);
-        stroke();
-        const float n = normOf(b);
-        if (n > 0.004f) glowLine(cx, top + fh - 4, cx, top + fh - 4 - (fh - 8) * n, ACCENT, 5.f);
+        const float y0 = faderY0(c), y1 = faderY1(c), cx = c.x + c.w / 2.f, n = normOf(b);
+        fitText(cx, c.y + 12, c.w - 4, c.label, c.big ? 21.f : 17.f, ALIGN_CENTER | ALIGN_MIDDLE, INK_DIM);
+        if (n > 0.002f) lightBar(cx - 2.4f, y1 - (y1 - y0) * n, 4.8f, (y1 - y0) * n + 2.4f, true);
+        sprite(fHandleFader, cx, y1 - (y1 - y0) * n, 60, 48, 30, 24);
         valueText(b, val, sizeof val);
-        text_(c.x + c.w / 2, top + fh + 22, val, c.big ? 26.f : 22.f, ALIGN_CENTER | ALIGN_MIDDLE, INK, 255, false);
+        text_(cx, c.y + 165, val, c.big ? 26.f : 24.f, ALIGN_CENTER | ALIGN_MIDDLE, INK);
         break;
     }
     case VGK_TOGGLE:
@@ -739,7 +862,7 @@ void VaderUI::drawCtl(const VgCtl &c) {
         for (int slot = 0; slot < c.nlab; slot++) {
             const int o = c.order[slot];
             const R sr = radioSlot(c, slot);
-            drawButton(sr, c.labels[o], o == cur, isHover(sr));
+            drawButton(sr, c.labels[o], o == cur, isHover(sr), c.par == VGP_ARP_MODE ? 17.f : 20.f);
         }
         break;
     }
@@ -747,46 +870,38 @@ void VaderUI::drawCtl(const VgCtl &c) {
     case VGK_POPUP: {
         const Bind b = bindOf(c);
         if (!b.n) break;
-        drawWindowBox(r);
-        float tx = r.x + 12;
+        float tx = r.x + 19;
         if (c.label[0]) {
-            text_(tx, r.y + r.h / 2, c.label, 18, ALIGN_LEFT | ALIGN_MIDDLE, INK_DIM);
-            tx += textW(c.label, 18) + 14;
+            text_(tx, r.y + r.h / 2 + 1, c.label, 19, ALIGN_LEFT | ALIGN_MIDDLE, CAPTION);
+            tx += textW(c.label, 19) + 14;
         }
         valueText(b, val, sizeof val);
-        fitText(tx, r.y + r.h / 2 + 1, r.x + r.w - 40 - tx, val, 22, ALIGN_LEFT | ALIGN_MIDDLE, INK, 255, false);
-        beginPath();
-        moveTo(r.x + r.w - 26, r.y + r.h / 2 - 4);
-        lineTo(r.x + r.w - 14, r.y + r.h / 2 - 4);
-        lineTo(r.x + r.w - 20, r.y + r.h / 2 + 4);
-        closePath();
-        colr(ACCENT);
-        fill();
+        fitText(tx, r.y + r.h / 2 + 1, r.x + r.w - 38 - tx, val, 22, ALIGN_LEFT | ALIGN_MIDDLE, isHover(r) ? INK : INK_DIM);
         break;
     }
-    case VGK_FIELD: {
+    case VGK_URL: {   /* 0.11.1: where a phone or tablet opens this screen: this computer, or the Force while plugged */
+        const std::string u = fP ? fP->uiWebAddress() : std::string();
+        text_(r.x + 19, r.y + r.h / 2 + 1, "AT", 19, ALIGN_LEFT | ALIGN_MIDDLE, CAPTION);
+        const float tx = r.x + 19 + textW("AT", 19) + 14;
+        fitText(tx, r.y + r.h / 2 + 1, r.x + r.w - 16 - tx, u.empty() ? "STARTING" : u.c_str(), 22, ALIGN_LEFT | ALIGN_MIDDLE, INK);
+        break;
+    }
+    case VGK_FIELD: {   /* the arrows are in the picture */
         const Bind b = bindOf(c);
         if (!b.n) break;
-        drawWindowBox(r);
-        text_(r.x + 12, r.y + r.h / 2, c.label, 18, ALIGN_LEFT | ALIGN_MIDDLE, INK_DIM);
-        const float tx = r.x + 12 + textW(c.label, 18) + 14;
+        float tx = r.x + 19;
+        if (c.label[0]) {
+            text_(tx, r.y + r.h / 2 + 1, c.label, 19, ALIGN_LEFT | ALIGN_MIDDLE, CAPTION);
+            tx += textW(c.label, 19) + 14;
+        }
         valueText(b, val, sizeof val);
-        fitText(tx, r.y + r.h / 2 + 1, r.x + r.w - 58 - tx, val, 24, ALIGN_LEFT | ALIGN_MIDDLE, INK, 255, false);
-        text_(r.x + r.w - 38, r.y + r.h / 2, "<", 20, ALIGN_CENTER | ALIGN_MIDDLE, ACCENT);
-        text_(r.x + r.w - 16, r.y + r.h / 2, ">", 20, ALIGN_CENTER | ALIGN_MIDDLE, ACCENT);
+        fitText(tx, r.y + r.h / 2 + 1, r.x + r.w - 40 - tx, val, 22, ALIGN_LEFT | ALIGN_MIDDLE, INK);
         break;
     }
     case VGK_METER: {
         const float v = clampf(fView.im[std::max(0, std::min(3, c.aux - 1))], 0, 1);
-        text_(c.x, c.y + 10, c.label, 17, ALIGN_LEFT | ALIGN_MIDDLE, INK_DIM);
-        const float yy = c.y + 22;
-        beginPath();
-        moveTo(c.x + 2, yy);
-        lineTo(c.x + c.w - 2, yy);
-        lineCap(NanoVG::ROUND);
-        strk(TRACK, 255, 2);
-        stroke();
-        if (v > 0.004f) glowLine(c.x + 3, yy, c.x + 3 + (c.w - 6) * v, yy, ACCENT, 5.f);
+        text_(c.x, c.y + 13, c.label, 20, ALIGN_LEFT | ALIGN_MIDDLE, INK_DIM);
+        lightH(c.x + 62.f, c.x + c.w - 6.f, c.y + 15.f, v);
         break;
     }
     default:
@@ -797,8 +912,7 @@ void VaderUI::drawCtl(const VgCtl &c) {
 void VaderUI::drawStripe() {
     // the mark and the name, then the line the Force shows across the top: the control last touched, with its value
     const float y0 = VG_TAB_H;
-    text_(18, y0 + 24, "VADER", 36, ALIGN_LEFT | ALIGN_MIDDLE, Col{200, 228, 255});
-    text_(20, y0 + 46, "L'CRONX", 12, ALIGN_LEFT | ALIGN_MIDDLE, INK_DIM);
+    text_(20, y0 + 52, "L'CRONX", 12, ALIGN_LEFT | ALIGN_MIDDLE, CAPTION);   /* the name itself is in the picture */
     char line[96];
     if (fP) fP->uiReadout(line, sizeof line); else line[0] = 0;
     float readLine = fReadLine;
@@ -815,14 +929,8 @@ void VaderUI::drawStripe() {
         else if (st == MirrorClient::Unreachable) snprintf(line, sizeof line, "CAN'T REACH %s", m.address().c_str());
         else if (st == MirrorClient::Rejected) snprintf(line, sizeof line, "FORCE HAS VADER %s", m.forceVersion().c_str());
     }
-    fitText(196, y0 + 21, 352, line[0] ? line : "VADER", 26, ALIGN_LEFT | ALIGN_MIDDLE, INK);
-    beginPath();
-    moveTo(198, y0 + 46);
-    lineTo(552, y0 + 46);
-    lineCap(NanoVG::ROUND);
-    strk(TRACK, 255, 2);
-    stroke();
-    if (readLine > 0.004f) glowLine(199, y0 + 46, 199 + 352 * clampf(readLine, 0, 1), y0 + 46, ACCENT, 4.f);
+    fitText(197, y0 + 21, 352, line[0] ? line : "VADER", 23, ALIGN_LEFT | ALIGN_MIDDLE, INK);
+    lightH(200, 548, y0 + 46, clampf(readLine, 0, 1));
     drawPlug();
     for (int i = 0; i < VG_STRIPE_N; i++) drawCtl(VG_STRIPE[i]);
 }
@@ -840,7 +948,7 @@ void VaderUI::drawPlug() {
         const double t = std::chrono::duration<double>(std::chrono::steady_clock::now() - fT0).count();
         c = Col{(uint8_t)(120 + 100 * (0.5 + 0.5 * sin(t * 4))), 220, 255};
     }
-    fitText(r.x + r.w / 2, r.y + r.h / 2, r.w - 14, label, on ? 22 : 26, ALIGN_CENTER | ALIGN_MIDDLE, c);
+    fitText(r.x + r.w / 2, r.y + r.h / 2 + 1, r.w - 16, label, 20, ALIGN_CENTER | ALIGN_MIDDLE, c);
 }
 
 void VaderUI::plugPressed(int button) {
@@ -863,13 +971,14 @@ void VaderUI::drawTabs() {
     for (int i = 0; i < VG_NPAGES; i++) {
         const R r = {i * tw, 0, tw, (float)VG_TAB_H};
         const bool on = i == fPage, hv = isHover(r);
-        text_(r.x + r.w / 2, r.y + r.h / 2 - 1, VG_PAGE_NAME[i], 20, ALIGN_CENTER | ALIGN_MIDDLE, on ? INK : (hv ? INK_DIM : Col{110, 150, 200}));
-        if (on) glowLine(r.x + 14, r.y + r.h - 4, r.x + r.w - 14, r.y + r.h - 4, ACCENT, 3.f);
+        text_(r.x + r.w / 2, r.y + r.h / 2 - 1, VG_PAGE_NAME[i], 20, ALIGN_CENTER | ALIGN_MIDDLE, on ? INK : (hv ? INK_DIM : Col{140, 146, 154}));
+        if (on) lightBar(r.x + 14, r.y + r.h - 6, r.w - 28, 3.4f, false);
         else if (i) {
             beginPath();
             moveTo(r.x, r.y + 10);
             lineTo(r.x, r.y + r.h - 10);
-            strk(TRACK, 200, 1);
+            strokeColor(255, 255, 255, 22);
+            strokeWidth(1);
             stroke();
         }
     }
@@ -883,11 +992,15 @@ void VaderUI::drawPopup() {
     rect(0, 0, VG_CANVAS_W, VG_CANVAS_H);
     fillColor(0, 0, 0, 120);
     fill();
-    beginPath();
-    roundedRect(p.lx, p.ly, p.pw, p.ph, 12);
-    fillColor(0, 0, 0, 250);
+    beginPath();   /* its shadow */
+    rect(p.lx - 30, p.ly - 30, p.pw + 60, p.ph + 60);
+    fillPaint(boxGradient(p.lx, p.ly + 6, p.pw, p.ph, 16, 26, rgba_(0, 0, 0, 190), rgba_(0, 0, 0, 0)));
     fill();
-    strk(ACCENT, 255, 2);
+    beginPath();
+    roundedRect(p.lx, p.ly, p.pw, p.ph, 17);
+    fillPaint(linearGradient(0, p.ly, 0, p.ly + p.ph, rgba_(32, 32, 34, 255), rgba_(20, 20, 21, 255)));
+    fill();
+    strk(ACCENT, 190, 1.3f);
     stroke();
     if (p.pick >= 0) {   /* 0.10.3: the rows, the scrollbar, UP / DOWN / CLOSE */
         for (int i = 0; i < VG_PICK_ROWS; i++) {
@@ -895,16 +1008,20 @@ void VaderUI::drawPopup() {
             char nm[96];
             if (fP) fP->uiRow(p.pick, i, nm, sizeof nm); else nm[0] = 0;
             const bool on = nm[0] == '>';
-            drawButton(r, "", on, isHover(r));
-            text_(r.x + 10, r.y + r.h / 2 + 1, nm, 19, ALIGN_LEFT | ALIGN_MIDDLE, on ? INK : INK_DIM);
+            drawButton(r, "", on, isHover(r), 20, true);
+            fitText(r.x + 16, r.y + r.h / 2 + 1, r.w - 24, nm, 19, ALIGN_LEFT | ALIGN_MIDDLE, on ? INK : INK_DIM);
         }
         const R bar = pickBar(p);
-        beginPath(); roundedRect(bar.x + bar.w / 2 - 5, bar.y + 2, 10, bar.h - 4, 5); colr(TRACK); fill();
+        beginPath(); roundedRect(bar.x + bar.w / 2 - 3, bar.y + 2, 6, bar.h - 4, 3); fillColor(4, 4, 5, 255); fill();
         const float frac = fv[VG_PICK_SCROLL[p.pick]] / 100.f, th = std::max(40.f, bar.h / 4);
         const float ty = bar.y + 2 + (bar.h - 4 - th) * frac;
-        beginPath(); roundedRect(bar.x + bar.w / 2 - 9, ty, 18, th, 8); colr(ACCENT); fill();
+        beginPath(); roundedRect(bar.x + bar.w / 2 - 10, ty, 20, th, 10);
+        fillPaint(linearGradient(bar.x, 0, bar.x + bar.w, 0, rgba_(74, 74, 78, 255), rgba_(36, 36, 38, 255))); fill();
         const R b1 = pickBtn(p, 0), b2 = pickBtn(p, 1), b3 = pickBtn(p, 2);
-        drawButton(b1, "UP", false, isHover(b1)); drawButton(b2, "DOWN", false, isHover(b2)); drawButton(b3, "CLOSE", false, isHover(b3));
+        drawButton(b1, "UP", false, isHover(b1), 20, true); drawButton(b2, "DOWN", false, isHover(b2), 20, true); drawButton(b3, "CLOSE", false, isHover(b3), 20, true);
+        const R b4 = pickAdd(p);
+        const bool far = fP && fP->mirror().plugged();   /* PLUG: these are the Force's folders */
+        drawButton(b4, far ? "FILES ON THE FORCE" : "ADD FOLDER: OPEN A FILE IN IT", false, !far && isHover(b4), 20, true);
         return;
     }
     const int cur = p.b.n ? (int)lroundf(fv[p.b.par[0]]) : -1;
@@ -912,12 +1029,34 @@ void VaderUI::drawPopup() {
         const R r = {p.lx + 7 + (o % p.cols) * (p.ow + 6.f), p.ly + 7 + (o / p.cols) * (p.oh + 6.f), (float)p.ow, (float)p.oh};
         char nm[96];
         if (p.preset) {
-            if (!(fP && fP->uiPresetName(o, nm, sizeof nm))) snprintf(nm, sizeof nm, "%d", o + 1);
+            if (!(fP && fP->uiPresetName(p.first + o, nm, sizeof nm))) snprintf(nm, sizeof nm, "%d", p.first + o + 1);
         } else {
             snprintf(nm, sizeof nm, "%s", VG_PARS[p.b.par[0]].opts[o]);
         }
-        drawButton(r, nm, o == cur, isHover(r));
+        drawButton(r, nm, p.first + o == cur, isHover(r), 20, true);
     }
+    if (p.preset) {   /* 0.11.0: 133 presets: sheets, turned by the buttons or the mouse wheel */
+        const R a = sheetBtn(p, 0), b = sheetBtn(p, 1);
+        drawButton(a, "BACK", false, isHover(a) && p.first > 0, 20, true);
+        drawButton(b, "NEXT", false, isHover(b) && p.first + PRESET_SHEET < VG_NPRESET, 20, true);
+        char t[48];
+        snprintf(t, sizeof t, "%d to %d of %d", p.first + 1, p.first + p.n, VG_NPRESET);
+        text_(p.lx + p.pw / 2, a.y + a.h / 2 + 1, t, 20, ALIGN_CENTER | ALIGN_MIDDLE, CAPTION);
+    }
+}
+
+const NanoImage &VaderUI::pagePic(int page) {
+    std::string n = std::string("page_") + VG_PAGE_NAME[page];
+    for (char &ch : n) ch = (char)tolower((unsigned char)ch);
+    Pic *old = &fPics[0];
+    for (Pic &q : fPics) {
+        if (q.name == n) { q.used = ++fPicClock; return q.img; }
+        if (q.used < old->used) old = &q;
+    }
+    old->name = n;
+    loadPic(old->img, n.c_str());
+    old->used = ++fPicClock;
+    return old->img;
 }
 
 void VaderUI::onNanoDisplay() {
@@ -938,6 +1077,21 @@ void VaderUI::onNanoDisplay() {
         // the values: from the plugin (the engine changes some by itself: a preset, a corner)
         for (int i = 0; i < VG_NEXP; i++) fv[i] = fP->uiValue(i);
     }
+    if (!fHandle.isValid()) {
+        loadPic(fHandle, "handle");
+        loadPic(fHandleSmall, "handle_small");
+        loadPic(fHandleFader, "handle_fader");
+    }
+    {   /* the page's picture */
+        const NanoImage &im = pagePic(fPage);
+        if (im.isValid()) {
+            const float ph = VG_CANVAS_H - VG_TAB_H;
+            beginPath();
+            rect(0, VG_TAB_H, VG_CANVAS_W, ph);
+            fillPaint(imagePattern(0, VG_TAB_H, VG_CANVAS_W, ph, 0, im, 1.f));
+            fill();
+        }
+    }
     drawTabs();
     drawStripe();
     const VgCtl *page = VG_PAGE[fPage];
@@ -952,13 +1106,13 @@ void VaderUI::onNanoDisplay() {
 const VgCtl *VaderUI::hit(double x, double y, bool *stripe) const {
     for (int i = VG_STRIPE_N - 1; i >= 0; i--) {
         const VgCtl &c = VG_STRIPE[i];
-        if (c.par < 0 && c.front == 0) continue;
+        if ((c.par < 0 && c.front == 0) || c.kind == VGK_URL) continue;
         if (visible(c) && inside(rectOf(c), x, y)) { if (stripe) *stripe = true; return &c; }
     }
     const VgCtl *page = VG_PAGE[fPage];
     for (int i = VG_PAGE_N[fPage] - 1; i >= 0; i--) {
         const VgCtl &c = page[i];
-        if (c.kind == VGK_TITLE || c.kind == VGK_TEXT || c.kind == VGK_ENVWIN || c.kind == VGK_SCREEN || c.kind == VGK_METER || c.kind == VGK_LIVETEXT) continue;
+        if (c.kind == VGK_TITLE || c.kind == VGK_TEXT || c.kind == VGK_ENVWIN || c.kind == VGK_SCREEN || c.kind == VGK_METER || c.kind == VGK_LIVETEXT || c.kind == VGK_URL) continue;
         if (!visible(c)) continue;
         if (c.kind == VGK_RADIO) {
             for (int s = 0; s < c.nlab; s++) if (inside(radioSlot(c, s), x, y)) return &c;
@@ -977,19 +1131,24 @@ void VaderUI::openPopup(const VgCtl &c, bool preset) {
     p.preset = preset;
     if (c.kind == VGK_PICKLIST) {   /* 0.10.3: the dropdown of files */
         p.pick = c.aux;
-        p.n = VG_PICK_ROWS; p.cols = 1; p.ow = c.w - 14 - PICK_BAR - 6; p.oh = PICK_RH - 2;
-        p.pw = (float)c.w;
-        p.ph = VG_PICK_ROWS * PICK_RH + 14 + 46;
+        p.n = VG_PICK_ROWS; p.cols = 1; p.ow = c.ow - 14 - PICK_BAR - 6; p.oh = PICK_RH - 2;
+        p.pw = (float)c.ow;
+        p.ph = VG_PICK_ROWS * PICK_RH + 14 + 46 + 46;
         p.lx = std::min(std::max(4.f, (float)c.lx), VG_CANVAS_W - p.pw - 4);
         p.ly = std::min(std::max((float)VG_TAB_H + 64, (float)c.ly), VG_CANVAS_H - p.ph - 4);
         fPop = p;
         return;
     }
-    if (preset) { p.n = 16; p.cols = 4; p.ow = 150; p.oh = 40; }
+    if (preset) {   /* 0.11.0: the sheet the preset is on */
+        const int cur = p.b.n ? (int)lroundf(fv[p.b.par[0]]) : 0;
+        p.first = cur / PRESET_SHEET * PRESET_SHEET;
+        p.n = std::min(PRESET_SHEET, VG_NPRESET - p.first);
+        p.cols = PRESET_COLS; p.ow = 244; p.oh = 34;
+    }
     else { p.n = VG_PARS[p.b.par[0]].nopts; p.cols = std::max(1, (int)c.cols); p.ow = c.ow; p.oh = c.oh; }
     const int rows = (p.n + p.cols - 1) / p.cols;
     p.pw = p.cols * (p.ow + 6.f) + 14;
-    p.ph = rows * (p.oh + 6.f) + 14;
+    p.ph = (preset ? PRESET_ROWS : rows) * (p.oh + 6.f) + 14 + (preset ? 46 : 0);
     float lx = preset ? (float)c.x : (float)c.lx, ly = preset ? (float)c.y + c.h + 4 : (float)c.ly;
     p.lx = std::min(std::max(4.f, lx), VG_CANVAS_W - p.pw - 4);
     p.ly = std::min(std::max((float)VG_TAB_H + 64, ly), VG_CANVAS_H - p.ph - 4);
@@ -1090,12 +1249,23 @@ bool VaderUI::onMouse(const MouseEvent &ev) {
         if (inside(pickBtn(p, 0), x, y)) { if (fP) fP->uiFire(VG_PICK_UP[p.pick]); return true; }
         if (inside(pickBtn(p, 1), x, y)) { if (fP) fP->uiFire(VG_PICK_DN[p.pick]); return true; }
         if (inside(pickBtn(p, 2), x, y)) { fPop.open = false; return true; }
+        if (inside(pickAdd(p), x, y)) {
+            if (fP && !fP->mirror().plugged()) {
+                FileBrowserOptions o;
+                o.title = "VADER: open a file; its folder joins the list";
+                openFileBrowser(o);
+            }
+            return true;
+        }
         for (int i = 0; i < VG_PICK_ROWS; i++) {
             const R r = {p.lx + 7, p.ly + 7 + i * (float)PICK_RH, (float)p.ow, (float)p.oh};
-            if (inside(r, x, y)) { if (fP) fP->uiFire(VG_PICK_PICK[p.pick][i]); fPop.open = false; return true; }
+            if (inside(r, x, y)) { if (fP) fP->uiFire(VG_PICK_PICK[p.pick][i]); if (p.pick < 4) fPop.open = false; return true; }   /* the FILE list stays open: a folder opens in it */
         }
         if (!inside({p.lx, p.ly, p.pw, p.ph}, x, y)) fPop.open = false;
         return true;
+    }
+    if (fPop.open && fPop.preset) {
+        for (int j = 0; j < 2; j++) if (inside(sheetBtn(fPop, j), x, y)) { turnSheet(j ? 1 : -1); return true; }
     }
     if (fPop.open) {
         const Pop p = fPop;
@@ -1103,8 +1273,9 @@ bool VaderUI::onMouse(const MouseEvent &ev) {
         for (int o = 0; o < p.n; o++) {
             const R r = {p.lx + 7 + (o % p.cols) * (p.ow + 6.f), p.ly + 7 + (o / p.cols) * (p.oh + 6.f), (float)p.ow, (float)p.oh};
             if (inside(r, x, y)) {
+                if (p.preset && p.first + o == (int)lroundf(fv[p.b.par[0]]) && fP) { fP->uiFire(VGP_PRESET_AGAIN); break; }   /* 0.11.1: the same one again: as it was saved */
                 beginEdit(p.b);
-                setBound(p.b, (float)o);
+                setBound(p.b, (float)(p.first + o));
                 endEdit(p.b);
                 break;
             }
@@ -1113,7 +1284,7 @@ bool VaderUI::onMouse(const MouseEvent &ev) {
     }
     if (y < VG_TAB_H) {
         const int i = (int)(x / ((float)VG_CANVAS_W / VG_NPAGES));
-        if (i >= 0 && i < VG_NPAGES) fPage = i;
+        if (i >= 0 && i < VG_NPAGES) openPage(i);
         return true;
     }
     if (const VgCtl *c = hit(x, y)) { clickCtl(*c, x, y, true); return true; }
@@ -1145,7 +1316,7 @@ bool VaderUI::onMotion(const MotionEvent &ev) {
         while (fDrag.acc <= -14.f) { fDrag.acc += 14.f; stepBound(fDrag.b, -1, false); }
         return true;
     }
-    const double len = c.kind == VGK_FADER ? 120.0 : (double)lineLen(c) - 6;
+    const double len = c.kind == VGK_FADER ? 102.0 : (double)lineLen(c);
     const double range = (double)(P.mx - P.mn);
     double move = c.kind == VGK_FADER ? -dy : dx;
     if (c.kind == VGK_HLINE && fabs(dy) > fabs(dx)) move = -dy;   // up and down works on a line too
@@ -1164,6 +1335,7 @@ bool VaderUI::onScroll(const ScrollEvent &ev) {
     double x, y;
     toCanvas(ev.pos.getX(), ev.pos.getY(), x, y);
     if (fPop.open && fPop.pick >= 0) { if (fP) fP->uiFire(ev.delta.getY() > 0 ? VG_PICK_UP[fPop.pick] : VG_PICK_DN[fPop.pick]); return true; }
+    if (fPop.open && fPop.preset) { turnSheet(ev.delta.getY() > 0 ? -1 : 1); return true; }
     if (fPop.open) return true;
     if (const VgCtl *c = hit(x, y)) {
         const Bind b = bindOf(*c);

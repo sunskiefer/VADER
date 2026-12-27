@@ -1,13 +1,13 @@
 #!/usr/bin/env python3
-"""VADER's six pages: where every control sits on MPC's 1280 x 628 plugin screen, and the builder that draws them.
+"""VADER's pages: where every control sits on MPC's 1280 x 628 plugin screen, and the builder that draws them.
 
     python3 tools/vader_skin.py --layout              writes layout.conf (the tabs and their Q-Links, for gen_vst.py)
     python3 tools/vader_skin.py "<skin>/Plugin Skins"  builds every page into the skin gen_vst.py made
 
-The look (from the mockup): no panels. Every knob is a LINE: a thin track with a thicker glowing blue line on top that
-grows with the value. A stripe across the top of every page shows the control last touched (its name and value, and the
-same line). Section titles and control names are baked in Chakra Petch (SIL OFL); values are MPC's own text.
-Background: art/background.png (any size: it is cropped to fill the page) when it exists, else a plain dark ground.
+The look (0.11.0) is tools/vader_look.py: a page is one picture (the slab, the slots, the buttons' caps and every word that
+never changes) and the moving parts are see-through strips laid over it (a slider's light and handle, a button's light).
+A stripe across the top of every page shows the control last touched (its name and value, and a line). Names are baked
+in Outfit (SIL OFL); values are MPC's own text.
 
 The MAIN page carries the screen: TILE_COLS x TILE_ROWS line tiles (tools/gen_params.py) that the engine switches
 (src/screen.c), the envelope drawn as ENV_COLS columns, and four corner bars.
@@ -20,11 +20,9 @@ import sys
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import gen_params as G  # noqa: E402
+import vader_look as LK  # noqa: E402
 
 W, H = 1280, 628
-FONT_B = os.path.join(ROOT, "art", "fonts", "ChakraPetch-Bold.ttf")
-FONT_S = os.path.join(ROOT, "art", "fonts", "ChakraPetch-SemiBold.ttf")
-BG_IMAGE = os.path.join(ROOT, "art", "background.png")
 
 ACCENT = (58, 160, 255)
 TRACK = (34, 68, 108)
@@ -37,7 +35,7 @@ GROUND = (0, 0, 0)
 BTN_ON = (0, 0, 0)
 BTN_OFF = (0, 0, 0)
 
-TABS = ["MAIN", "CORNERS", "ORBIT", "IMAGE", "ARP", "FX", "MODE", "VOICES", "PLAY", "TRAVEL", "SAMPLES", "WINDOW"]
+TABS = ["MAIN", "CORNERS", "ORBIT", "IMAGE", "ARP", "FX", "MODE", "VOICES", "PLAY", "TRAVEL", "SAMPLES"]
 HL = 50          # a line control's height: name row, then the line
 LINE_H = 16      # its line's strip frame height
 LINE_Y = 30      # where the line sits inside the control
@@ -81,10 +79,10 @@ def popup(key, x, y, w, caption, h=40, list_at=None, cols=2, ow=150, oh=40):
             "cols": cols, "ow": ow, "oh": oh}
 
 
-def picklist(key, x, y, w, caption, h=56, list_at=None):
+def picklist(key, x, y, w, caption, h=56, list_at=None, lw=None):
     """0.10.3: a dropdown of files with a scrollbar (the SAMPLES page): the field shows the chosen one; open, the list
     shows PICK_ROWS rows, scrolled by the bar (touch), the data wheel or the arrows; tapping a row picks it"""
-    return {"kind": "picklist", "key": key, "x": x, "y": y, "w": w, "h": h, "caption": caption, "list_at": list_at}
+    return {"kind": "picklist", "key": key, "x": x, "y": y, "w": w, "h": h, "caption": caption, "list_at": list_at, "lw": lw or w}
 
 
 def field(key, x, y, w, caption, h=44):
@@ -187,7 +185,7 @@ def page_orbit():
     c += [tog("retrig", A, 368, 192, "RETRIG"), tog("orb_sync", A + 208, 368, 192, "ORBITER SYNC"),
           text("SYNC TO", A, 420, 18), popup("orb_div", A + 100, 414, 300, "", list_at=(A + 100, 460), cols=2, ow=150),
           hl("shape_osc", A, 470, 400, "SHAPE SOUND")]
-    c += [title("SHAPE FILES", B, 70, 400), field("file", B, 92, 400, "FILE", h=56),
+    c += [title("SHAPE FILES", B, 70, 400), picklist("file", B, 92, 400, "FILE", h=56, list_at=(B - 90, 152), lw=580),
           btn("load", B, 158, 192, "LOAD", h=48), btn("rescan", B + 208, 158, 192, "RESCAN", h=48)]
     c += [title("COMPANION SCREEN", B, 216, 400), field("web_url", B, 238, 400, "AT", h=44)]   # 0.6.0: the address (the QR code is on MAIN)
     c += [title("VOICE", B, 290, 400), hl("octave", B, 312, 192, "OCTAVE"), hl("t_volume", B + 208, 312, 192, "VOLUME"),
@@ -212,7 +210,7 @@ def page_arp():
     for i in range(16):
         x = 16 + i * 78
         c += [text(str(i + 1), x + 26, 258, 18, INK), radio("step%d" % (i + 1), x, 282, 70, labels=["OFF", "ON", "ACC", "TIE"],
-                                                         h=46, vertical=True, order=[2, 1, 3, 0])]
+                                                         h=42, vertical=True, order=[2, 1, 3, 0])]
     c += [title("STEP OCTAVE  (-2 .. +2)", 16, 470, 1248)]
     for i in range(16):
         c += [hl("stepo%d" % (i + 1), 16 + i * 78, 494, 72, str(i + 1))]
@@ -243,7 +241,7 @@ def page_fx():
 
 
 def page_image():
-    c = [title("PICTURE", 16, 70, 1248), field("file", 16, 92, 560, "FILE", h=56),
+    c = [title("PICTURE", 16, 70, 1248), picklist("file", 16, 92, 560, "FILE", h=56, list_at=(16, 152), lw=580),
          btn("load", 592, 92, 200, "LOAD", h=56), btn("rescan", 808, 92, 200, "RESCAN", h=56)]
     for i in range(4):
         n, x = i + 1, 16 + i * 316
@@ -259,7 +257,7 @@ def page_image():
 
 def page_mode():
     """0.8: the MODE page. Its eight knobs are named by the current mode (live text); LAYER picks the next eight."""
-    c = [title("MODE", 16, 70, 608), popup("sim_mode", 16, 92, 400, "MODE", h=48, list_at=(16, 144), cols=4, ow=158, oh=44),
+    c = [title("MODE", 16, 70, 608), popup("sim_mode", 16, 92, 400, "MODE", h=48, list_at=(16, 144), cols=4, ow=184, oh=44),
          text("LAYER", 440, 104, 22), radio("sim_layer", 520, 92, 168, h=48)]
     for i in range(8):
         x, y = 16 + (i % 4) * 316, 168 + (i // 4) * 84
@@ -280,12 +278,19 @@ def page_voices():
     for ci, cl in enumerate("abcd"):
         x = 16 + ci * 316
         c += [title("CORNER " + cl.upper(), x, 70, 300), popup(cl + "_eng", x, 92, 300, "VOICE", h=48,
-                                                              list_at=(x if ci < 2 else x - 100, 144), cols=3, ow=100, oh=44)]
+                                                              list_at=(x if ci < 2 else x - 100, 144), cols=3, ow=130, oh=44)]
         for k in range(4):
             y = 160 + k * 84
             c += [{"kind": "livetext", "key": "cn%d" % (ci * 4 + k + 1), "x": x, "y": y, "w": 300},
                   hl("%s_v%d" % (cl, k + 1), x, y + 6, 300, " ", big=True)]
         q.append(("VOICE " + cl.upper(), [cl + "_eng"] + ["%s_v%d" % (cl, k + 1) for k in range(4)]))
+    # 0.11.0: the sample's own controls (they had a page, WINDOW): where the selected corner's sample starts, where it ends,
+    # and how much of that part plays
+    c += [title("CORNER SELECT", 16, 510, 300), radio("corner", 16, 537, 300, h=46),
+          title("SAMPLE WINDOW  (THE SELECTED CORNER)", 332, 510, 932),
+          hl("smp_st", 332, 535, 300, "START", big=True), hl("smp_en", 648, 535, 300, "END", big=True),
+          hl("smp_ln", 964, 535, 300, "LENGTH", big=True)]
+    q.append(("SAMPLE", ["smp_st", "smp_en", "smp_ln", "corner"]))
     return c, q
 
 
@@ -317,7 +322,7 @@ def page_samples():
         x = 16 + ci * 316
         c += [title("CORNER " + cl.upper(), x, 70, 300),
               picklist("smp_" + cl, x, 92, 300, "SAMPLE", h=56, list_at=(x if ci < 3 else x - 10, 152)),
-              text("MODE", x, 180, 22),
+              text("MODE", x, 175, 22),
               popup("smp_len_" + cl, x, 202, 300, "", h=48, list_at=(x if ci < 2 else x - 100, 254), cols=1, ow=300, oh=44),
               hl("smp_root_" + cl, x, 272, 300, "ROOT NOTE", big=True),
               title("GEN 2 RATIO", x, 350, 300),
@@ -325,18 +330,6 @@ def page_samples():
               hl(cl + "_ratio", x, 440, 300, "RATIO", big=True),
               hl(cl + "_lim", x, 516, 300, "LIMITER", big=True)]
         q.append(("SAMPLE " + cl.upper(), ["smp_" + cl, "smp_len_" + cl, "smp_root_" + cl, cl + "_rmode", cl + "_ratio", cl + "_lim"]))
-    return c, q
-
-
-def page_sample_edit():
-    """0.8: three controls for the sample of whichever corner is selected: where it starts, where it ends, and how much of
-    that part plays."""
-    c = [title("CORNER SELECT", 16, 70, 600), radio("corner", 16, 92, 600, h=48),
-         title("SAMPLE WINDOW  (THE SELECTED CORNER)", 16, 170, 1248),
-         hl("smp_st", 16, 196, 400, "START", big=True), hl("smp_en", 432, 196, 400, "END", big=True),
-         hl("smp_ln", 848, 196, 400, "LENGTH", big=True),
-         text("START and END cut the sample; LENGTH plays only that part of the cut (loops fit it to the bars).", 16, 290, 22)]
-    q = [("SAMPLE", ["smp_st", "smp_en", "smp_ln", "corner"])]
     return c, q
 
 
@@ -375,12 +368,13 @@ def page_travel():
     return c, q
 
 
-PAGES = [page_main, page_corners, page_orbit, page_image, page_arp, page_fx, page_mode, page_voices, page_play, page_travel, page_samples, page_sample_edit]
+PAGES = [page_main, page_corners, page_orbit, page_image, page_arp, page_fx, page_mode, page_voices, page_play, page_travel, page_samples]
 
 
 def stripe():
-    """the strip across every page: the name, the readout and its line, PRESET, TIMBRE A/B"""
-    return [{"kind": "readout"}, field("preset", 672, 8, 260, "PRESET", h=44),
+    """the strip across every page: the name, the readout and its line, the preset, TIMBRE A/B (0.11.0: the preset without
+    its caption, so the longest names fit whole)"""
+    return [{"kind": "readout"}, picklist("preset", 672, 8, 260, "", h=44, list_at=(612, 64), lw=380),
             radio("timbre", 944, 8, 320, labels=["TIMBRE A", "TIMBRE B"], h=44)]
 
 
@@ -412,24 +406,6 @@ def _pil():
     return Image, ImageDraw, ImageFilter, ImageFont
 
 
-_fonts = {}
-
-
-def font(px, bold=True):
-    _, _, _, ImageFont = _pil()
-    k = (px, bold)
-    if k not in _fonts:
-        _fonts[k] = ImageFont.truetype(FONT_B if bold else FONT_S, px)
-    return _fonts[k]
-
-
-def fit(text_, w, px, bold=True, minpx=17):
-    """the biggest size up to px at which text fits w"""
-    while px > minpx and font(px, bold).getlength(text_) > w:
-        px -= 1
-    return font(px, bold)
-
-
 def glow_line(img, xy0, xy1, colour, width, glow=6, strength=0.9):
     """a line with a soft glow of its own colour"""
     Image, ImageDraw, ImageFilter, _ = _pil()
@@ -440,66 +416,6 @@ def glow_line(img, xy0, xy1, colour, width, glow=6, strength=0.9):
     g.putalpha(m.point(lambda v: int(v * strength * 0.6)))
     img.alpha_composite(g)
     ImageDraw.Draw(img).line([xy0, xy1], fill=colour + (255,), width=width)
-
-
-def line_strip(w, frames=101, lh=None):
-    """a line control's filmstrip: the thin track and the thick glowing line over it, from nothing to full"""
-    Image, ImageDraw, _, _ = _pil()
-    lh = lh or LINE_H
-    strip = Image.new("RGBA", (w, lh * frames), (0, 0, 0, 0))
-    for k in range(frames):
-        fr = Image.new("RGBA", (w, lh), (0, 0, 0, 0))
-        d = ImageDraw.Draw(fr)
-        d.line([(2, lh // 2), (w - 3, lh // 2)], fill=TRACK + (255,), width=2)
-        x = 2 + (w - 6) * k / (frames - 1)
-        if x > 3:
-            glow_line(fr, (3, lh // 2), (x, lh // 2), ACCENT, 6 if lh <= 16 else 8, glow=6)
-        strip.alpha_composite(fr, (0, k * lh))
-    return strip
-
-
-def scrollbar_strip(w, h, frames=21):
-    """the pick list's scrollbar: a dark track, the thumb (a blue glowing block, a quarter of the track) from the top
-    (frame 0) to the bottom (last frame)"""
-    Image, ImageDraw, ImageFilter, _ = _pil()
-    strip = Image.new("RGBA", (w, h * frames), (0, 0, 0, 0))
-    d = ImageDraw.Draw(strip)
-    th = max(40, h // 4)
-    for f in range(frames):
-        y0 = f * h
-        d.rounded_rectangle([w // 2 - 5, y0 + 2, w // 2 + 5, y0 + h - 3], radius=5, fill=TRACK + (255,))
-        ty = y0 + 2 + int((h - 4 - th) * f / (frames - 1))
-        d.rounded_rectangle([w // 2 - 9, ty, w // 2 + 9, ty + th], radius=8, fill=ACCENT + (255,))
-    return strip
-
-
-def fader_strip(w, h, frames=101):
-    Image, ImageDraw, _, _ = _pil()
-    strip = Image.new("RGBA", (w, h * frames), (0, 0, 0, 0))
-    for k in range(frames):
-        fr = Image.new("RGBA", (w, h), (0, 0, 0, 0))
-        d = ImageDraw.Draw(fr)
-        cx = w // 2
-        d.line([(cx, 2), (cx, h - 3)], fill=TRACK + (255,), width=2)
-        y = (h - 3) - (h - 6) * k / (frames - 1)
-        if y < h - 4:
-            glow_line(fr, (cx, h - 4), (cx, y), ACCENT, 7, glow=7)
-        strip.alpha_composite(fr, (0, k * h))
-    return strip
-
-
-def meter_strip(w, h, frames=101, colour=ACCENT):
-    Image, ImageDraw, _, _ = _pil()
-    strip = Image.new("RGBA", (w, h * frames), (0, 0, 0, 0))
-    for k in range(frames):
-        fr = Image.new("RGBA", (w, h), (0, 0, 0, 0))
-        d = ImageDraw.Draw(fr)
-        d.line([(1, h // 2), (w - 2, h // 2)], fill=TRACK + (255,), width=2)
-        x = 1 + (w - 4) * k / (frames - 1)
-        if x > 2:
-            glow_line(fr, (2, h // 2), (x, h // 2), colour, max(3, h // 2 - 1), glow=4)
-        strip.alpha_composite(fr, (0, k * h))
-    return strip
 
 
 SS = 4   # drawn 4 times larger, then shrunk: smooth edges
@@ -822,47 +738,30 @@ def glass():
 
 
 def env_strip():
-    """an envelope column: a stroke from row r0 to row r1 (src/screen.c env_pair_index), every pair"""
-    Image, ImageDraw, _, _ = _pil()
-    w, h = ENV_CW, G.ENV_ROWS * ENV_RH
-    strip = Image.new("RGBA", (w, h * G.ENV_FRAMES), (0, 0, 0, 0))
-    k = 0
-    for r0 in range(G.ENV_ROWS):
-        for r1 in range(r0, G.ENV_ROWS):
-            fr = Image.new("RGBA", (w, h), (0, 0, 0, 0))
-            y0, y1 = r0 * ENV_RH + ENV_RH / 2, r1 * ENV_RH + ENV_RH / 2
-            glow_line(fr, (w / 2, y0 - 1.5), (w / 2, y1 + 1.5), (216, 236, 255), 3, glow=4)
-            strip.alpha_composite(fr, (0, k * h))
-            k += 1
-    assert k == G.ENV_FRAMES
-    return strip
-
-
-def button_img(w, h, label, on, px=19):
+    """an envelope column: the line from row r0 at its left edge to row r1 at its right (src/screen.c env_pair_index), every
+    pair, with a soft light under it"""
     Image, ImageDraw, ImageFilter, _ = _pil()
-    pad = 6
-    im = Image.new("RGBA", (w, h), (0, 0, 0, 0))
-    if on:
-        g = Image.new("RGBA", (w, h), ACCENT + (0,))
-        m = Image.new("L", (w, h), 0)
-        ImageDraw.Draw(m).rounded_rectangle([2, 2, w - 3, h - 3], radius=10, outline=255, width=4)
-        g.putalpha(m.filter(ImageFilter.GaussianBlur(3)).point(lambda v: int(v * 0.7)))
-        im.alpha_composite(g)
-    d = ImageDraw.Draw(im)
-    d.rounded_rectangle([3, 3, w - 4, h - 4], radius=9, fill=(BTN_ON if on else BTN_OFF) + (255,),
-                        outline=(ACCENT if on else TRACK) + (255,), width=2)
-    if label:
-        f = fit(label, w - 2 * pad - 4, px)
-        d.text((w / 2, h / 2 + 1), label, font=f, fill=(WHITE if on else INK) + (255,), anchor="mm")
-    return im
-
-
-def label_img(text_, w, px=18, colour=INK, bold=True, h=24):
-    Image, ImageDraw, _, _ = _pil()
-    im = Image.new("RGBA", (w, h), (0, 0, 0, 0))
-    f = fit(text_, w, px, bold)
-    ImageDraw.Draw(im).text((0, h / 2), text_, font=f, fill=colour + (255,), anchor="lm")
-    return im
+    import numpy as np
+    w, h, k = ENV_CW, G.ENV_ROWS * ENV_RH, 4
+    strip = Image.new("RGBA", (w, h * G.ENV_FRAMES), (0, 0, 0, 0))
+    ys = np.arange(h * k)[:, None] / k
+    for r0 in range(G.ENV_ROWS):
+        for r1 in range(G.ENV_ROWS):
+            y0, y1 = r0 * ENV_RH + ENV_RH / 2, r1 * ENV_RH + ENV_RH / 2
+            big = Image.new("L", (3 * w * k, h * k), 0)          # a column's room on each side, so the ends join
+            pts = [(0, y0 * k), (w * k, y0 * k), (2 * w * k, y1 * k), (3 * w * k, y1 * k)]
+            ImageDraw.Draw(big).line(pts, fill=255, width=2 * k + 1, joint="curve")
+            line = np.asarray(big, np.float32) / 255
+            glow = np.clip(np.asarray(big.filter(ImageFilter.GaussianBlur(3.2 * k)), np.float32) / 255 * 1.7, 0, 1)
+            top = y0 + (y1 - y0) * (np.arange(w * k) + .5) / (w * k)
+            under = np.where(ys > top, .32 * (1 - (ys - top) / np.maximum(h - top, 1)), 0)
+            line, glow = line[:, w * k:2 * w * k], glow[:, w * k:2 * w * k]
+            low = np.clip(np.maximum(glow * .6, under), 0, 1)
+            a = line + low * (1 - line)
+            rgb = (line[..., None] * np.float32((169, 214, 255)) + (low * (1 - line))[..., None] * np.float32(ACCENT)) / np.maximum(a, 1e-4)[..., None]
+            fr = Image.fromarray(np.dstack([rgb, a * 255]).round().astype("uint8"), "RGBA").resize((w, h), Image.BOX)
+            strip.paste(fr, (0, (r0 * G.ENV_ROWS + r1) * h))
+    return strip
 
 
 # ------------------------------------------------------------------------------------------------ TUI.json pieces
@@ -914,6 +813,7 @@ def button(on_img, off_img, bid, n, w, h, x=0, y=0):
                B(x, y, w, h))
 
 
+# MPC measures live text from its top to its bottom: 1.52 times the size a word processor would call it
 def text_label(kind, x, y, w, h, px, colour="ffffff", just="horizontallyCentred verticallyCentred", handle="Data",
                style="SemiBold"):
     """MPC's own text (Titillium Web): the bound parameter's value ("Value") or name ("Name")"""
@@ -967,250 +867,336 @@ class Skin:
         return "IndexedEnabling/%d/%d/Parameter %d" % (opts.index(o), len(opts), self.index[k])
 
 
-def background(page_no):
-    Image, ImageDraw, ImageFilter, _ = _pil()
-    if os.path.exists(BG_IMAGE):
-        src = Image.open(BG_IMAGE).convert("RGB")
-        s = max(W / src.width, H / src.height)
-        src = src.resize((int(src.width * s + 1), int(src.height * s + 1)), Image.LANCZOS)
-        x0, y0 = (src.width - W) // 2, (src.height - H) // 2
-        bg = src.crop((x0, y0, x0 + W, y0 + H)).convert("RGBA")
-    else:
-        import numpy as np
-        rng = np.random.default_rng(11 + page_no)
-        a = np.zeros((H, W, 3), np.float32) + np.array(GROUND, np.float32)
-        bg = Image.fromarray(np.clip(a, 0, 255).astype("uint8"), "RGB").convert("RGBA")
-    # the stripe
-    band = Image.new("RGBA", (W, 60), (0, 0, 0, 230))
-    bg.alpha_composite(band, (0, 0))
-    d = ImageDraw.Draw(bg)
-    d.line([(0, 60), (W, 60)], fill=TRACK + (255,), width=2)
-    vf = font(32)
-    x = 18
-    for ch in "VADER":   # letter-spaced, with a blue glow
-        g = Image.new("RGBA", (60, 60), ACCENT + (0,))
-        m = Image.new("L", (60, 60), 0)
-        ImageDraw.Draw(m).text((8, 30), ch, font=vf, fill=255, anchor="lm")
-        g.putalpha(m.filter(ImageFilter.GaussianBlur(4)).point(lambda v: int(v * 0.8)))
-        bg.alpha_composite(g, (int(x) - 8, 0))
-        d.text((x, 30), ch, font=vf, fill=WHITE + (255,), anchor="lm")
-        x += vf.getlength(ch) + 9
-    return bg
+# ------------------------------------------------------------------------------------------------ a page's picture (0.11.0)
+def line_geo(c):
+    """a line control: (its slot's x0, x1, y; the handle's radius; its value's text px), on the page"""
+    x, y, w = c["x"], c["y"], c["w"]
+    if w < 100:
+        return x + 5, x + 30, y + 36, 6.5, 22
+    return x + 4, x + w - (72 if w > 150 else 62), y + (42 if c.get("big") else 38), 8.5, 26 if c.get("big") else 24
 
 
-def window(d, rect, radius=10, fill=(0, 0, 0, 255)):
-    x, y, w, h = rect
-    d.rounded_rectangle([x, y, x + w - 1, y + h - 1], radius=radius, fill=fill, outline=(29, 58, 92, 255), width=2)
+FADER_T, FADER_Y0, FADER_Y1, FADER_W, FADER_H = 28, 9, 111, 44, 120   # the strip's top in the control; the slot in the strip
+
+
+def radio_boxes(c, n):
+    """where each of a radio's buttons sits: whole pixels"""
+    x, y, w, h = c["x"], c["y"], c["w"], c["h"]
+    out = []
+    for slot in range(n):
+        if c["vertical"]:
+            out.append((x, y + slot * (h + 6), w, h))
+        else:
+            rw = (w - 6 * (n - 1)) / n
+            out.append((round(x + slot * (rw + 6)), y, int(rw), h))
+    return out
+
+
+def label_px(key, label, w):
+    return 17 if key == "arp_mode" else LK.fit(label, w - 24, 20)
+
+
+def caption_w(cap):
+    """a dropdown's or a field's value starts this far into it"""
+    return 19 + (int(LK.text_w(cap, 19)) + 14 if cap else 0)
+
+
+def draw_page(name, comps, head, params, words=True):
+    """the page's picture, twice the size: the slab, every slot, cap and plate, and (words) the words that never change"""
+    from PIL import Image, ImageDraw
+    sh = LK.Sheet(W, H)
+    deck = LK.slab(sh, name)
+    lines, tris, black, outline = [], [], [], []
+
+    def word(*a, **k):
+        if words:
+            sh.word(*a, **k)
+
+    def box(c, arrow):
+        x, y, w, h = c["x"] + 2, c["y"] + 2, c["w"] - 4, c["h"] - 4
+        if c.get("key") == "preset":
+            outline.append((x + .5, y + .5, w - 1, h - 1))
+        else:
+            sh.plate(x, y, w, h)
+        if c["caption"]:
+            word(x + 17, y + h / 2 + 1, c["caption"], 19, colour=LK.CAP)
+        ax, ay = x + w - 23, y + h / 2
+        if arrow == "v":
+            tris.append([(ax - 7, ay - 4), (ax + 7, ay - 4), (ax, ay + 5)])
+        elif arrow:
+            tris.extend([[(ax - 2, ay - 6), (ax - 2, ay + 6), (ax - 10, ay)], [(ax + 2, ay - 6), (ax + 2, ay + 6), (ax + 10, ay)]])
+
+    slots = set()
+    for c in head + comps:
+        k, key = c["kind"], c.get("key")
+        x, y, w = c.get("x"), c.get("y"), c.get("w")
+        if k == "title":
+            ls = .7 if len(c["text"]) < 40 else 0
+            word(x, y + 9, c["text"], 19, colour=LK.BLUE, ls=ls, glow=6)
+            x0 = x + LK.text_w(c["text"], 19, ls) + 12
+            if words and x0 < x + w - 6:
+                lines.append((x0, x + w, y + 8))
+        elif k == "text":
+            t = c["text"]
+            if name == "ARP" and t.isdigit():
+                word(x + 9, y + 11, t, 20, "m", ls=0)
+            else:
+                word(x, y + c["size"] * .62, t, 18 if t == "OCTAVE WALK" else c["size"] + 1 if c["size"] < 22 else 22)
+        elif k == "readout":
+            sh.slot_h(200, 663 if words else 548, 46)
+        elif k == "envwin":
+            sh.plate(16, 93, 400, 62, 14)
+        elif k == "hline":
+            x0, x1, ly, _, _ = line_geo(c)
+            if (x0, x1, ly) not in slots:      # the MAIN page's ALT side shares the slots
+                sh.slot_h(x0, x1, ly)
+            slots.add((x0, x1, ly))
+            lab = c["label"] or params[key]["name"]
+            if not c.get("when") and lab.strip():
+                word(*line_label(c, lab))
+        elif k == "fader":
+            sh.slot_v(x + w / 2, y + FADER_T + FADER_Y0, y + FADER_T + FADER_Y1)
+            word(x + w / 2, y + 12, c["label"], LK.fit(c["label"], w - 6, 21) if c.get("big") else 17, "m", ls=0)
+        elif k in ("toggle", "button"):
+            sh.cap(x, y, w, c["h"])
+            lab = c["label"] or params[key]["name"]
+            word(x + w / 2, y + c["h"] / 2 + 1, lab, label_px(key, lab, w), "m")
+        elif k == "radio":
+            opts = params[key].get("options") or []
+            labels = c["labels"] or opts
+            for (rx, ry, rw, rh), o in zip(radio_boxes(c, len(opts)), c["order"] or range(len(opts))):
+                sh.cap(rx, ry, rw, rh)
+                word(rx + rw / 2, ry + rh / 2 + 1, labels[o], label_px(key, labels[o], rw), "m")
+        elif k in ("popup", "picklist"):
+            box(c, "v")
+        elif k == "field":
+            box(c, "" if key == "web_url" and not words else "<>")
+        elif k == "meter":
+            word(x, y + 13, c["label"], 20)
+            sh.slot_h(x + 62, x + w - 6, y + 15)
+        elif k in ("qr", "screen"):
+            black.append((436, 120, 408, 273) if k == "qr" else (x, y, w, c["h"]))
+    rgb = sh.render(deck=deck, ghost=LK.ghost())
+    LK.put(rgb, 0, 0, LK.logo())
+    k = LK.K
+    im = Image.fromarray(rgb.round().astype("uint8"))
+    d = ImageDraw.Draw(im, "RGBA")
+    for x0, x1, y in lines:
+        d.line([(x0 * k, y * k), (x1 * k, y * k)], fill=(0, 0, 0, 255), width=2)
+        d.line([(x0 * k, y * k + 2), (x1 * k, y * k + 2)], fill=(255, 255, 255, 26), width=2)
+    for t in tris:
+        big = Image.new("L", (30 * k * 4, 24 * k * 4), 0)
+        ox, oy = int(min(p[0] for p in t)) - 3, int(min(p[1] for p in t)) - 3
+        ImageDraw.Draw(big).polygon([((px - ox) * k * 4, (py - oy) * k * 4) for px, py in t], fill=255)
+        m = big.resize((30 * k, 24 * k), Image.LANCZOS)
+        im.paste(LK.BLUE, (ox * k, oy * k), m)
+    for x, y, w, h in outline:
+        d.rounded_rectangle([x * k, y * k, (x + w) * k, (y + h) * k], radius=h * k / 2, outline=(255, 255, 255, 36), width=2)
+    for x, y, w, h in black:
+        d.rectangle([x * k, y * k, (x + w) * k - 1, (y + h) * k - 1], fill=(0, 0, 0, 255))
+    return im
+
+
+def line_label(c, lab):
+    """a line control's name: (x, y, text, px) on the page"""
+    if c["w"] < 100:
+        return c["x"] + 2, c["y"] + 11, lab, 19
+    return c["x"], c["y"] + (14 if c.get("big") else 12), lab, LK.fit(lab, c["w"], 22 if c.get("big") else 20)
+
+
+def label_img(w, h, x, y, lab, px):
+    from PIL import Image
+    im = Image.new("RGBA", (w, h), LK.INK + (0,))
+    im.putalpha(LK.text_mask((w, h), x, y, lab, px, k=4).resize((w, h), Image.LANCZOS))
+    return im
+
+
+def list_keys(key):
+    """a list's parameters: its rows' buttons and texts, the scrollbar, UP and DOWN"""
+    if key.startswith("smp_"):
+        c = key[-1]
+        return "smp_pick_%s%%d" % c, "smp_row_%s%%d" % c, "smp_scroll_" + c, "smp_up_" + c, "smp_dn_" + c
+    p = {"file": "file", "preset": "pre"}[key]
+    return p + "_pick_%d", p + "_row_%d", p + "_scroll", p + "_up", p + "_dn"
+
+
+def page_mark(bg, page_no):
+    """0.11.1: a few pixels in two corners that say which page this is (src/overlay.c page_at): the way a plugged computer knows
+    which page the device shows"""
+    n = page_no
+    for x0, y0, cols in ((0, 0, [(23, 7, 91), (91, 7, 23), (7, 91, 23), (23, 91, 7)]),
+                         (2, 0, [(7, 61, 7) if n >> k & 1 else (61, 7, 7) for k in range(4)]),
+                         (W - 2, H - 2, [(91, 23, 7), (7, 23, 91), (61, 7, 61), (7, 61, 61)])):
+        for k, c in enumerate(cols):
+            bg.putpixel((x0 + k % 2, y0 + k // 2), c)
 
 
 def build_page(sk, page_no, comps):
     Image, ImageDraw, ImageFilter, _ = _pil()
-    bg = background(page_no)
-    d = ImageDraw.Draw(bg)
+    name = TABS[page_no]
+    bg = draw_page(name, comps, stripe(), sk.params).resize((W, H), Image.BOX)
     kids, top = [], []
-    t = TABS[page_no][:2].lower()
+    t = name[:2].lower()
 
     def define(key, actions, parts, ignore=False):
         if key not in sk.defs:
             sk.defs[key] = definition(key, actions, parts, ignore)
         return key
 
+    def clear(w, h):
+        return sk.save(Image.new("RGBA", (w, h), (0, 0, 0, 0)), "vd_clear_%d_%d.png" % (w, h))
+
+    P = 3        # a button's light reaches this far past its box
+
+    def light(w, h, lab, px):
+        """a button's two pictures: nothing, and its light with the word lit"""
+        n = "vd_on_%s_%d_%d_%d.png" % ("".join(ch if ch.isalnum() else "_%x" % ord(ch) for ch in lab), px, w, h)
+        if n not in sk.files:
+            sk.save(LK.button_light(w, h, lab, px, P), n)
+        return n, clear(w + 2 * P, h + 2 * P)
+
     for c in stripe() + comps:
         k = c["kind"]
         key = c.get("key")
         cond = sk.cond(c.get("when"))
-        if k == "title":
-            d.text((c["x"], c["y"] + 9), c["text"], font=font(18), fill=ACCENT + (255,), anchor="lm")
-            tw = font(18).getlength(c["text"])
-            if c["w"] > tw + 16:
-                d.line([(c["x"] + tw + 10, c["y"] + 10), (c["x"] + c["w"], c["y"] + 10)], fill=TRACK + (255,), width=1)
-        elif k == "text":
-            if c.get("w"):   # wrapped
-                f = font(c["size"], False)
-                words, line, yy = c["text"].split(), "", c["y"]
-                for wd in words:
-                    test = (line + " " + wd).strip()
-                    if f.getlength(test) > c["w"] and line:
-                        d.text((c["x"], yy), line, font=f, fill=c["colour"] + (255,))
-                        yy += c["size"] + 5
-                        line = wd
-                    else:
-                        line = test
-                if line:
-                    d.text((c["x"], yy), line, font=f, fill=c["colour"] + (255,))
-            else:
-                d.text((c["x"], c["y"]), c["text"], font=font(c["size"]), fill=c["colour"] + (255,))
-        elif k == "readout":
-            dk = define("vdReadout", [], [text_label("Value", 0, 0, 470, 34, 26.0, "ffffff",
+        if k == "readout":
+            dk = define("vdReadout", [], [text_label("Value", 0, 0, 470, 34, 34.0, "ffffff",
                                                     "left verticallyCentred", style="Bold")])
             kids.append(placed(dk, "readout", sk.index["readout"], (196, 4, 470, 34), False))
-            strip = sk.save(meter_strip(470, 12), "vd_rdline.png")
-            dk = define("vdRdLine", [], [filmstrip(strip, 101, 470, 12)], ignore=True)
-            kids.append(placed(dk, "readout line", sk.index["rd_line"], (196, 40, 470, 12), False))
+            strip = sk.save(LK.light_strip(477, 7, 470, 12, 24), "vd_rdline.png")
+            dk = define("vdRdLine", [], [filmstrip(strip, 101, 477, 24)], ignore=True)
+            kids.append(placed(dk, "readout line", sk.index["rd_line"], (193, 34, 477, 24), False))
         elif k == "livetext":
-            dk = define("vdLive_%s_%d" % (c["key"], c["w"]), [], [text_label("Value", 0, 0, c["w"], 28, 22.0, "ffffff",
+            dk = define("vdLive_%s_%d" % (c["key"], c["w"]), [], [text_label("Value", 0, 0, c["w"], 34, 33.0, "ffffff",
                                                                           "left verticallyCentred", style="Bold")])
-            kids.append(placed(dk, c["key"], sk.index[c["key"]], (c["x"], c["y"], c["w"], 28), False))
+            kids.append(placed(dk, c["key"], sk.index[c["key"]], (c["x"], c["y"] - 3, c["w"], 34), False))
         elif k == "hline":
             x, y, w = c["x"], c["y"], c["w"]
-            lab = c["label"] or sk.params[key]["name"]
             big = c.get("big")
-            vw = 64 if big else 56   # the value, right of the line
-            hh, lh, ly, lpx, vpx = (HLB, LINE_HB, 32, 22, 26.0) if big else (HL, LINE_H, LINE_Y, 18, 22.0)
-            limg = sk.save(label_img(lab, w, lpx, h=28 if big else 24), "vd_lab_%s_%s_%d%s.png" % (t, key, w, "b" if big else ""))
-            strip = sk.save(line_strip(w - vw - 4, lh=lh), "vd_line_%d_%d.png" % (w - vw - 4, lh))
-            dk = define("vdLine_%s_%s_%d%s" % (t, key, w, "b" if big else ""), KNOB_ACTIONS,
-                        [focus(w, hh), image(limg, 0, 0, w, 28 if big else 24),
-                         text_label("Value", w - vw, 22 if big else 22, vw, 30 if big else 28, vpx, "ffffff", "right verticallyCentred"),
-                         filmstrip(strip, 101, w - vw - 4, lh, "Horizontal", 0, ly)])
-            kids.append(placed(dk, key, sk.index[key], (x, y, w, hh), True, cond=cond))
+            x0, x1, ly, r, vpx = line_geo(c)
+            pad = 8 if w >= 100 else 3             # the light and the handle reach past the name's edge
+            hh, SH, SY = HLB if big else HL, 23, 13
+            sw = int(x1 - x + pad + 14)
+            sn = "vd_line_%d_%d_%d_%d.png" % (sw, x0 - x + pad, x1 - x + pad, SH)
+            if sn not in sk.files:
+                sk.save(LK.slider_strip(sw, x0 - x + pad, x1 - x + pad, SY, SH, r), sn)
+            if w < 100:
+                parts = [text_label("Value", pad + 26, 19, 38, 31, 31.0, "ffffff", "right verticallyCentred")]
+            else:
+                parts = [text_label("Value", pad + w - 66, 19 if big else 18, 66, 33 if big else 32, 36.0 if big else 33.0, "ffffff", "right verticallyCentred")]
+            parts = [focus(w + 2 * pad, hh)] + parts + [filmstrip(sn, 101, sw, SH, "Horizontal", 0, ly - y - SY)]
+            dn = "vdLine_%d_%d%s" % (w, pad, "b" if big else "")
+            if c.get("when"):                      # two controls share the place: the name comes with the control
+                lx, ty, lab, lpx = line_label(c, c["label"] or sk.params[key]["name"])
+                dn += "_" + key
+                parts.insert(1, image(sk.save(label_img(w, 28, 0, ty - y, lab, lpx), "vd_lab_%s_%d.png" % (key, w)), pad, 0, w, 28))
+            kids.append(placed(define(dn, KNOB_ACTIONS, parts), key, sk.index[key], (x - pad, y, w + 2 * pad, hh), True, cond=cond))
         elif k == "fader":
             x, y, w, h = c["x"], c["y"], c["w"], c["h"]
             big = c.get("big")
-            limg = sk.save(label_img(c["label"], w, 22 if big else 18, INK, h=26 if big else 24), "vd_flab_%s_%d.png" % (key, w))
-            fh = 120   # 101 frames: the strip stays under MPC's 12288 px
-            fw = 36 if big else 28
-            strip = sk.save(fader_strip(fw, fh), "vd_fader_%d_%d.png" % (fw, fh))
-            dk = define("vdFader_%s_%d" % (key, w), KNOB_ACTIONS,
-                        [focus(w, h), image(limg, 4, 0, w - 4, 26 if big else 22),
-                         filmstrip(strip, 101, fw, fh, "Vertical", (w - fw) // 2, 28 if big else 26),
-                         text_label("Value", 0, 28 + fh + 2, w, 30, 26.0 if big else 22.0, "ffffff")])
+            sn = "vd_fader.png"                     # 101 frames: the strip stays under MPC's 12288 px
+            if sn not in sk.files:
+                sk.save(LK.fader_strip(FADER_W, FADER_H, FADER_Y0, FADER_Y1), sn)
+            dk = define("vdFader_%d%s" % (w, "b" if big else ""), KNOB_ACTIONS,
+                        [focus(w, h), filmstrip(sn, 101, FADER_W, FADER_H, "Vertical", (w - FADER_W) // 2, FADER_T),
+                         text_label("Value", 0, FADER_T + FADER_H + 1, w, 36, 36.0 if big else 33.0, "ffffff")])
             kids.append(placed(dk, key, sk.index[key], (x, y, w, h), True))
         elif k in ("toggle", "button"):
             x, y, w, h = c["x"], c["y"], c["w"], c["h"]
+            assert not cond, "a button on an ALT side needs its cap in its picture"
             lab = c["label"] or sk.params[key]["name"]
-            on = sk.save(button_img(w, h, lab, True), "vd_btn_%s_%d_%d_on.png" % (key, w, h))
-            off = sk.save(button_img(w, h, lab, False), "vd_btn_%s_%d_%d_off.png" % (key, w, h))
-            dk = define("vdTog_%s_%d_%d" % (key, w, h), TOGGLE_ACTIONS, [focus(w, h), button(on, off, 1, 1, w, h)])
-            kids.append(placed(dk, key, sk.index[key], (x, y, w, h), True, cond=cond))
+            on, off = light(w, h, lab, label_px(key, lab, w))
+            dk = define("vdTog_%s_%d_%d" % (key, w, h), TOGGLE_ACTIONS, [focus(w + 2 * P, h + 2 * P), button(on, off, 1, 1, w + 2 * P, h + 2 * P)])
+            kids.append(placed(dk, key, sk.index[key], (x - P, y - P, w + 2 * P, h + 2 * P), True))
         elif k == "radio":
             opts = sk.opts(key)
             labels = c["labels"] or opts
             n = len(opts)
-            order = c["order"] or list(range(n))
+            for slot, ((rx, ry, rw, rh), o) in enumerate(zip(radio_boxes(c, n), c["order"] or range(n))):
+                on, off = light(rw, rh, labels[o], label_px(key, labels[o], rw))
+                dk = define("vdOpt_%s_%d_%d_%d" % (key, o, rw, rh), RADIO_ACTIONS, [focus(rw + 2 * P, rh + 2 * P), button(on, off, o, n, rw + 2 * P, rh + 2 * P)])
+                kids.append(placed(dk, "%s %s" % (key, opts[o]), sk.index[key], (rx - P, ry - P, rw + 2 * P, rh + 2 * P), slot == 0))
+        elif k in ("popup", "picklist"):
             x, y, w, h = c["x"], c["y"], c["w"], c["h"]
-            for slot, o in enumerate(order):
-                if c["vertical"]:
-                    rx, ry, rw = x, y + slot * (h + 6), w
-                else:
-                    rw = (w - 6 * (n - 1)) / n
-                    rx, ry = x + slot * (rw + 6), y
-                rw_i = int(rw)
-                on = sk.save(button_img(rw_i, h, labels[o], True), "vd_opt_%s_%d_%d_on.png" % (key, o, rw_i))
-                off = sk.save(button_img(rw_i, h, labels[o], False), "vd_opt_%s_%d_%d_off.png" % (key, o, rw_i))
-                dk = define("vdOpt_%s_%d_%d" % (key, o, rw_i), RADIO_ACTIONS, [focus(rw_i, h), button(on, off, o, n, rw_i, h)])
-                kids.append(placed(dk, "%s %s" % (key, opts[o]), sk.index[key], (rx, ry, rw_i, h), slot == 0))
-        elif k == "popup":
-            x, y, w, h = c["x"], c["y"], c["w"], c["h"]
-            opts = sk.opts(key)
-            window(d, (x, y, w, h), 9, BTN_OFF + (255,))
-            cap = c["caption"]
-            cw_ = 0
-            if cap:
-                d.text((x + 12, y + h / 2), cap, font=font(18), fill=INK_DIM + (255,), anchor="lm")
-                cw_ = font(18).getlength(cap) + 22
-            d.polygon([(x + w - 26, y + h / 2 - 4), (x + w - 14, y + h / 2 - 4), (x + w - 20, y + h / 2 + 4)], fill=ACCENT + (255,))
+            vx = caption_w(c["caption"])
             oi = sk.index[key + "__open"]
-            dk = define("vdPopField_%d_%d_%d" % (w, h, cw_), OPEN_ACTIONS,
-                        [focus(w, h), text_label("Value", 12 + cw_, 0, w - 44 - cw_, h, 22.0, "ffffff",
-                                                 "left verticallyCentred", handle="Text")])
+            dk = define("vdPopField_%d_%d_%d" % (w, h, vx), OPEN_ACTIONS,
+                        [focus(w, h), text_label("Value", vx, 0, w - 36 - vx, h, 33.0, "ffffff", "left verticallyCentred", handle="Text")])
             kids.append(placed(dk, key + " field", oi, (x, y, w, h), True, extra={"Text": sk.index[key]}))
-            # the list, shown while open
+            # the list, shown while open: its picture has the caps and the names; over it, the lights
+            # 0.11.1: a long list's flag rests at 0.775 when open and 0.225 when closed, so the data wheel can move it either way
+            # (the wrapper turns that into one step of the choice): option 3 of 5, however MPC rounds it
+            shown = ("IndexedEnabling/1/2/Parameter %d" if k == "popup" else "IndexedEnabling/3/5/Parameter %d") % oi
             lx, ly = c["list_at"] or (x, y + h + 4)
-            cols, ow, oh = c["cols"], c["ow"], c["oh"]
-            rows = math.ceil(len(opts) / cols)
-            pw, ph = cols * (ow + 6) + 14, rows * (oh + 6) + 14
+            if k == "popup":
+                opts = sk.opts(key)
+                cols, ow, oh = c["cols"], c["ow"], c["oh"]
+                rows = math.ceil(len(opts) / cols)
+                pw, ph = cols * (ow + 6) + 14, rows * (oh + 6) + 14
+            else:
+                kpick, krow, kscroll, kup, kdn = list_keys(key)
+                ROWS, RH, BAR = G.PICK_ROWS, 36, 34
+                pw, ph = c["lw"], ROWS * RH + 14 + 46
             lx = min(max(4, lx), W - pw - 4)
             ly = min(max(64, ly), H - ph - 4)
-            shown = "IndexedEnabling/1/2/Parameter %d" % oi
-            panel = Image.new("RGBA", (pw, ph), (0, 0, 0, 0))
-            window(ImageDraw.Draw(panel), (0, 0, pw, ph), 12, (3, 8, 16, 250))
-            pimg = sk.save(panel, "vd_pop_%dx%d.png" % (pw, ph))
-            pk = define("vdPopPanel_%dx%d" % (pw, ph), [], [image(pimg, 0, 0, pw, ph)])
+            if k == "popup":
+                cells = [(7 + (o % cols) * (ow + 6), 7 + (o // cols) * (oh + 6), ow, oh, n_, LK.fit(n_, ow - 22, 20)) for o, n_ in enumerate(opts)]
+            else:
+                rw, bh, aw = pw - 14 - BAR - 6, ROWS * RH - 2, (pw - 14 - 12) // 3
+                cells = [(7, 7 + i * RH, rw, RH - 2, "", 20) for i in range(ROWS)]
+                cells += [(7 + j * (aw + 6), 7 + ROWS * RH + 4, aw, 40, n_, 20) for j, n_ in enumerate(("UP", "DOWN", "CLOSE"))]
+
+            def draw(sh):
+                for ox, oy, ow_, oh_, n_, px in cells:
+                    sh.cap(ox, oy, ow_, oh_)
+                    if n_:
+                        sh.word(ox + ow_ / 2, oy + oh_ / 2 + 1, n_, px, "m")
+                if k == "picklist":
+                    sh.slot_v(pw - 7 - BAR / 2, 7 + 8, 7 + bh - 8)
+            pn = "vd_pop_%08x.png" % (__import__("zlib").crc32(repr((pw, ph, cells)).encode()))
+            if pn not in sk.files:
+                sk.save(LK.panel(pw, ph, draw), pn)
+            pk = define("vdPopPanel_%s" % pn[7:-4], [], [image(pn, 0, 0, pw, ph)])
             parts = [placed(pk, key + " list", oi, (lx, ly, pw, ph), False, cond=shown)]
-            for o, name in enumerate(opts):
-                ox, oy = lx + 7 + (o % cols) * (ow + 6), ly + 7 + (o // cols) * (oh + 6)
-                on = sk.save(button_img(ow, oh, name, True), "vd_po_%s_%d_%d_on.png" % (key.split("_")[-1], o, ow))
-                off = sk.save(button_img(ow, oh, name, False), "vd_po_%s_%d_%d_off.png" % (key.split("_")[-1], o, ow))
-                okey = define("vdPopOpt_%s_%d_%d" % (key, o, ow), RADIO_ACTIONS, [button(on, off, o, len(opts), ow, oh)])
-                pp = placed(okey, "%s %s" % (key, name), sk.index[key], (ox, oy, ow, oh), False, cond=shown)
-                parts.append(pp)
-            for p_ in parts:
-                p_["bounds"]["showWhenDataModelInvalid"] = "Show"
-            top += parts
-        elif k == "picklist":
-            x, y, w, h = c["x"], c["y"], c["w"], c["h"]
-            corner = key[-1]
-            ci = "abcd".index(corner)
-            window(d, (x, y, w, h), 9, BTN_OFF + (255,))
-            cap = c["caption"]
-            d.text((x + 12, y + h / 2), cap, font=font(18), fill=INK_DIM + (255,), anchor="lm")
-            cw_ = font(18).getlength(cap) + 22
-            d.polygon([(x + w - 26, y + h / 2 - 4), (x + w - 14, y + h / 2 - 4), (x + w - 20, y + h / 2 + 4)], fill=ACCENT + (255,))
-            oi = sk.index[key + "__open"]
-            dk = define("vdPickField_%d_%d_%d" % (w, h, cw_), OPEN_ACTIONS,
-                        [focus(w, h), text_label("Value", 12 + cw_, 0, w - 44 - cw_, h, 22.0, "ffffff",
-                                                 "left verticallyCentred", handle="Text")])
-            kids.append(placed(dk, key + " field", oi, (x, y, w, h), True, extra={"Text": sk.index[key]}))
-            # the list: PICK_ROWS rows of live text (tap = pick), a scrollbar (drag; the data wheel when touched),
-            # the arrows, CLOSE
-            ROWS, RH, BAR = G.PICK_ROWS, 36, 34
-            lx, ly = c["list_at"] or (x, y + h + 4)
-            pw, ph = w, ROWS * RH + 14 + 46
-            lx = min(max(4, lx), W - pw - 4)
-            ly = min(max(64, ly), H - ph - 4)
-            shown = "IndexedEnabling/1/2/Parameter %d" % oi
-            panel = Image.new("RGBA", (pw, ph), (0, 0, 0, 0))
-            window(ImageDraw.Draw(panel), (0, 0, pw, ph), 12, (0, 0, 0, 250))
-            pimg = sk.save(panel, "vd_pick_%dx%d.png" % (pw, ph))
-            pk = define("vdPickPanel_%dx%d" % (pw, ph), [], [image(pimg, 0, 0, pw, ph)])
-            parts = [placed(pk, key + " list", oi, (lx, ly, pw, ph), False, cond=shown)]
-            rw = pw - 14 - BAR - 6
-            row_on = sk.save(button_img(rw, RH - 2, "", True), "vd_pickrow_%d_on.png" % rw)
-            row_off = sk.save(button_img(rw, RH - 2, "", False), "vd_pickrow_%d_off.png" % rw)
-            for i in range(ROWS):
-                rk = define("vdPickRow_%d_%d" % (rw, RH), TOGGLE_ACTIONS,
-                            [focus(rw, RH - 2), button(row_on, row_off, 1, 1, rw, RH - 2),
-                             text_label("Value", 10, 0, rw - 20, RH - 2, 22.0, "ffffff", "left verticallyCentred", handle="Text")])
-                parts.append(placed(rk, "%s row %d" % (key, i + 1), sk.index["smp_pick_%s%d" % (corner, i)], (lx + 7, ly + 7 + i * RH, rw, RH - 2), False,
-                                    extra={"Text": sk.index["smp_row_%s%d" % (corner, i)]}, cond=shown))
-            # the scrollbar: a vertical strip of frames with the thumb from top to bottom (21 frames keep it short)
-            bh = ROWS * RH - 2
-            strip = sk.save(scrollbar_strip(BAR, bh, 21), "vd_scroll_%d_%d.png" % (BAR, bh))
-            bk = define("vdPickBar_%d_%d" % (BAR, bh), KNOB_ACTIONS, [focus(BAR, bh), filmstrip(strip, 21, BAR, bh, "Vertical", 0, 0, invert=True)])
-            parts.append(placed(bk, key + " scroll", sk.index["smp_scroll_" + corner], (lx + pw - 7 - BAR, ly + 7, BAR, bh), False, cond=shown))
-            # the arrows and CLOSE
-            by_ = ly + 7 + ROWS * RH + 4
-            aw = (pw - 14 - 12) // 3
-            for j, (lab, tkey) in enumerate((("UP", "smp_up_" + corner), ("DOWN", "smp_dn_" + corner))):
-                on = sk.save(button_img(aw, 40, lab, True), "vd_pickbtn_%s_%d_on.png" % (lab, aw))
-                off = sk.save(button_img(aw, 40, lab, False), "vd_pickbtn_%s_%d_off.png" % (lab, aw))
-                ak = define("vdPickBtn_%s_%d" % (lab, aw), TOGGLE_ACTIONS, [focus(aw, 40), button(on, off, 1, 1, aw, 40)])
-                parts.append(placed(ak, "%s %s" % (key, lab), sk.index[tkey], (lx + 7 + j * (aw + 6), by_, aw, 40), False, cond=shown))
-            on = sk.save(button_img(aw, 40, "CLOSE", True), "vd_pickbtn_CLOSE_%d_on.png" % aw)
-            off = sk.save(button_img(aw, 40, "CLOSE", False), "vd_pickbtn_CLOSE_%d_off.png" % aw)
-            ck = define("vdPickClose_%d" % aw, OPEN_ACTIONS, [focus(aw, 40), button(on, off, 1, 1, aw, 40)])
-            parts.append(placed(ck, key + " close", oi, (lx + 7 + 2 * (aw + 6), by_, aw, 40), False, cond=shown))
+            if k == "popup":
+                for o, (ox, oy, ow_, oh_, n_, px) in enumerate(cells):
+                    on, off = light(ow_, oh_, n_, px)
+                    okey = define("vdPopOpt_%d_%d_%s" % (o, len(opts), on[6:-4]), RADIO_ACTIONS, [button(on, off, o, len(opts), ow_ + 2 * P, oh_ + 2 * P)])
+                    parts.append(placed(okey, "%s %s" % (key, n_), sk.index[key], (lx + ox - P, ly + oy - P, ow_ + 2 * P, oh_ + 2 * P), False, cond=shown))
+            else:
+                on, off = light(rw, RH - 2, "", 20)
+                for i in range(ROWS):      # rows of live text: tap = pick
+                    rk = define("vdPickRow_%d_%d" % (rw, RH), TOGGLE_ACTIONS,
+                                [focus(rw, RH - 2), button(on, off, 1, 1, rw + 2 * P, RH - 2 + 2 * P, -P, -P),
+                                 text_label("Value", 16, 0, rw - 26, RH - 2, 29.0, "ffffff", "left verticallyCentred", handle="Text")])
+                    parts.append(placed(rk, "%s row %d" % (key, i + 1), sk.index[kpick % i], (lx + 7, ly + 7 + i * RH, rw, RH - 2), False,
+                                        extra={"Text": sk.index[krow % i]}, cond=shown))
+                # the scrollbar: a vertical strip of frames with the handle from top to bottom (21 frames keep it short)
+                sn = "vd_scroll_%d_%d.png" % (BAR, bh)
+                if sn not in sk.files:
+                    sk.save(LK.scroll_strip(BAR, bh, max(40, bh // 4)), sn)
+                bk = define("vdPickBar_%d_%d" % (BAR, bh), KNOB_ACTIONS, [focus(BAR, bh), filmstrip(sn, 21, BAR, bh, "Vertical", 0, 0, invert=True)])
+                parts.append(placed(bk, key + " scroll", sk.index[kscroll], (lx + pw - 7 - BAR, ly + 7, BAR, bh), False, cond=shown))
+                for (ox, oy, ow_, oh_, n_, px), tk in zip(cells[ROWS:], (kup, kdn, None)):
+                    on, off = light(ow_, oh_, n_, px)
+                    ak = define("vdPickBtn_%s_%d" % (n_, ow_), TOGGLE_ACTIONS if tk else OPEN_ACTIONS,
+                                [focus(ow_, oh_), button(on, off, 1, 1, ow_ + 2 * P, oh_ + 2 * P, -P, -P)])
+                    parts.append(placed(ak, "%s %s" % (key, n_ if tk else "close"), sk.index[tk] if tk else oi, (lx + ox, ly + oy, ow_, oh_), False, cond=shown))
             for p_ in parts:
                 p_["bounds"]["showWhenDataModelInvalid"] = "Show"
             top += parts
         elif k == "field":
             x, y, w, h = c["x"], c["y"], c["w"], c["h"]
-            window(d, (x, y, w, h), 9, BTN_OFF + (255,))
-            cap = c["caption"]
-            d.text((x + 12, y + h / 2), cap, font=font(18), fill=INK_DIM + (255,), anchor="lm")
-            cw_ = font(18).getlength(cap) + 22
-            d.text((x + w - 18, y + h / 2), "<>", font=font(16), fill=ACCENT + (255,), anchor="mm")
+            vx = caption_w(c["caption"])
             empty = sk.save(Image.new("RGBA", (8, 16), (0, 0, 0, 0)), "vd_empty.png")
-            dk = define("vdField_%d_%d_%d" % (w, h, cw_), KNOB_ACTIONS,
+            dk = define("vdField_%d_%d_%d" % (w, h, vx), KNOB_ACTIONS,
                         [focus(w, h), filmstrip(empty, 2, 8, 8, "Horizontal", 0, 0),
-                         text_label("Value", 12 + cw_, 0, w - 50 - cw_, h, 24.0, "ffffff", "left verticallyCentred")])
+                         text_label("Value", vx, 0, w - 34 - vx, h, 32.0, "ffffff", "left verticallyCentred")])
             kids.append(placed(dk, key, sk.index[key], (x, y, w, h), True))
         elif k == "qr":
             m = G.QR_MOD
             tx, ty = QR_XY
             mx, my = QR_MOD_XY
-            d.rounded_rectangle([tx, ty, tx + QR_TILE - 1, ty + QR_TILE - 1], radius=16, fill=QR_BG + (255,))   # a quiet dark ground
             for r in range(G.QR_N):
                 strip = sk.save(qr_row_strip(r), "vd_qr_%02d.png" % r)
                 dk = define("vdQr_%02d" % r, [], [filmstrip(strip, 256, 8 * m, m, "Vertical")], ignore=True)
@@ -1232,123 +1218,19 @@ def build_page(sk, page_no, comps):
             lk = define("vdQrSwitch", TOGGLE_ACTIONS, [focus(LOGO_W, LOGO_H), button(lg_off, lg, 1, 1, LOGO_W, LOGO_H)])
             kids.append(placed(lk, "qr show", sk.index["qr_show"], (QR_XY[0] - (LOGO_W - QR_TILE) // 2, QR_XY[1], LOGO_W, LOGO_H), True))
         elif k == "envwin":
-            window(d, ENV_BOX, 8)
             strip = sk.save(env_strip(), "vd_env.png")
             eh = G.ENV_ROWS * ENV_RH
             dk = define("vdEnvCol", [], [filmstrip(strip, G.ENV_FRAMES, ENV_CW, eh, "Vertical")], ignore=True)
             for i in range(G.ENV_COLS):
                 kids.append(placed(dk, "env %d" % i, sk.index["e%02d" % i], (ENV_XY[0] + i * ENV_CW, ENV_XY[1], ENV_CW, eh), False))
-        elif k == "screen":
-            window(d, SCREEN, 12)
-            # the corners: at the corners of the square (true proportions)
-            sq = (TILES_XY[0] + G.SQUARE_X, TILES_XY[1], G.SQUARE, G.SQUARE)
-            for (lab, ax, ay) in (("A", 0, 0), ("B", 1, 0), ("C", 0, 1), ("D", 1, 1)):
-                sx = sq[0] - 26 if not ax else sq[0] + sq[2] + 10
-                sy = sq[1] + 2 if not ay else sq[1] + sq[3] - 26
-                d.text((sx, sy), lab, font=font(20), fill=(70, 120, 180, 255))
-            # faint corner marks of the square
-            for (cx_, cy_, dx, dy) in ((sq[0], sq[1], 1, 1), (sq[0] + sq[2], sq[1], -1, 1), (sq[0], sq[1] + sq[3], 1, -1),
-                                       (sq[0] + sq[2], sq[1] + sq[3], -1, -1)):
-                d.line([(cx_, cy_), (cx_ + 14 * dx, cy_)], fill=(30, 60, 100, 255), width=2)
-                d.line([(cx_, cy_), (cx_, cy_ + 14 * dy)], fill=(30, 60, 100, 255), width=2)
-            # the shape's pictures: a strip per shape and size step (frames: its turns or spin), one shown at a time
-            # (the engine's "shape_pic"; the frame from "pic_r6" / "pic_r8" / "pic_r12")
-            n = G.PIC_COUNT + 1
-            T_ = turned_paths()
-
-            def put(sel, strip, x0, y0, w, h, nfr, name):
-                fname = sk.save(strip, name)
-                cond = "IndexedEnabling/%d/%d/Parameter %d" % (sel, n, sk.index["shape_pic"])
-                if nfr == 1:
-                    dk = define("vdPic_%d" % sel, [], [image(fname, 0, 0, w, h)], ignore=True)
-                    pidx = sk.index["shape_pic"]
-                else:
-                    dk = define("vdPic_%d" % sel, [], [filmstrip(fname, nfr, w, h, "Vertical")], ignore=True)
-                    pidx = sk.index["pic_r%d" % nfr]
-                kids.append(placed(dk, "picture %d" % sel, pidx, (TILES_XY[0] + x0, TILES_XY[1] + y0, w, h), False, cond=cond))
-            for idx in range(G.PIC_SHAPES):
-                nfr = G.PIC_ROT[idx] if G.PIC_SYM[idx] else 1
-                frames = [T_[("2d", idx, f)] for f in range(nfr)]
-                for k_ in range(1, G.PIC_SIZES + 1):
-                    sel = G.SEL_2D + idx * G.PIC_SIZES + (k_ - 1)
-                    strip, x0, y0, w, h = picture_strip(frames, k_ / G.PIC_SIZES)
-                    put(sel, strip, x0, y0, w, h, nfr, "vd_pic_%d.png" % sel)
-            for j in range(G.P3_SHAPES):
-                for k_ in range(1, G.P3_SIZES + 1):
-                    for ti in range(G.P3_TILT):
-                        sel = G.SEL_3D + (j * G.P3_SIZES + (k_ - 1)) * G.P3_TILT + ti
-                        frames = [T_[("3d", j, ti, f)] for f in range(G.P3_YAW)]
-                        strip, x0, y0, w, h = picture_strip(frames, k_ / G.P3_SIZES)
-                        put(sel, strip, x0, y0, w, h, G.P3_YAW, "vd_pic_%d.png" % sel)
-            for k_ in range(1, G.U_SIZES + 1):   # your own shape: empty here, VADER writes them when a file is loaded
-                w, h = upic_frame(k_)
-                x0, y0 = int(G.SQUARE_X + G.SQUARE / 2 - w / 2), int(G.SQUARE / 2 - h / 2)
-                put(G.SEL_USER + k_ - 1, Image.new("RGBA", (w, h * G.U_ROT), (0, 0, 0, 0)), x0, y0, w, h, G.U_ROT,
-                    "vd_user_%d.png" % k_)
-        elif k == "tiles":
-            # the light trail's layer, under the main tiles (the dots stay on top of it)
-            tstrip = sk.save(trail_strip(), "vd_trail.png")
-            tk = define("vdTrail", [], [filmstrip(tstrip, G.TRAIL_FRAMES, TILE_W, TILE_H, "Vertical")], ignore=True)
-            for r in range(G.TILE_ROWS):
-                for q in range(G.TILE_COLS):
-                    i = r * G.TILE_COLS + q
-                    kids.append(placed(tk, "r%d" % i, sk.index["r%03d" % i],
-                                       (TILES_XY[0] + q * TILE_W, TILES_XY[1] + r * TILE_H, TILE_W, TILE_H), False))
-            strip = sk.save(edge_strip([SHAPE_LOOK, ORBIT_LOOK]), "vd_tiles.png")
-            dk = define("vdTile", [], [filmstrip(strip, G.TILE_FRAMES, TILE_W, TILE_H, "Vertical")], ignore=True)
-            for r in range(G.TILE_ROWS):
-                for q in range(G.TILE_COLS):
-                    i = r * G.TILE_COLS + q
-                    kids.append(placed(dk, "t%d" % i, sk.index["t%03d" % i],
-                                       (TILES_XY[0] + q * TILE_W, TILES_XY[1] + r * TILE_H, TILE_W, TILE_H), False))
-            # 0.4.3: the orbit line's second layer, where it crosses itself or the shape
-            ostrip = sk.save(edge_strip([ORBIT_LOOK]), "vd_orbit.png")
-            ok_ = define("vdOrbit", [], [filmstrip(ostrip, G.ORBIT_FRAMES, TILE_W, TILE_H, "Vertical")], ignore=True)
-            for r in range(G.TILE_ROWS):
-                for q in range(G.TILE_COLS):
-                    i = r * G.TILE_COLS + q
-                    kids.append(placed(ok_, "l%d" % i, sk.index["l%03d" % i],
-                                       (TILES_XY[0] + q * TILE_W, TILES_XY[1] + r * TILE_H, TILE_W, TILE_H), False))
-            gname = sk.save(glass(), "vd_glass.png")
-            gk = define("vdGlass", [], [image(gname, 0, 0, G.TILE_COLS * TILE_W, G.TILE_ROWS * TILE_H)], ignore=True)
-            kids.append(placed(gk, "glass", sk.index["shape_pic"], (TILES_XY[0], TILES_XY[1], G.TILE_COLS * TILE_W,
-                                                                  G.TILE_ROWS * TILE_H), False))
-            # 0.4.3: the balls, over the glass so they stay sharp. A layer of cells per colour, shown by the colour's
-            # parameter (ball_o / ball_p); the orbiter's layers come twice, under the path point (ball_o 6..11: it
-            # passes behind) and over it (0..5)
-            def balls(prefix, d, colour, step_key, step_value, steps):
-                fw = G.BALL_PITCH + d
-                name = "vd_ball_%s_%d.png" % (prefix, step_value % G.BALL_COLS)
-                strip = name if name in sk.files else sk.save(ball_strip(d, colour), name)
-                bk = define("vdBall_%s_%d" % (prefix, step_value % G.BALL_COLS), [],
-                            [filmstrip(strip, G.BALL_FRAMES, fw, fw, "Vertical")], ignore=True)
-                cond = "IndexedEnabling/%d/%d/Parameter %d" % (step_value, steps, sk.index[step_key])
-                for r in range(G.BALL_N):
-                    for q in range(G.BALL_N):
-                        i = r * G.BALL_N + q
-                        x = TILES_XY[0] + G.SQUARE_X + q * G.BALL_PITCH - d // 2
-                        y = TILES_XY[1] + r * G.BALL_PITCH - d // 2
-                        kids.append(placed(bk, "%s%d %d" % (prefix, step_value, i), sk.index["b%s%02d" % (prefix, i)],
-                                           (x, y, fw, fw), False, cond=cond))
-            for k_ in range(G.BALL_COLS):
-                balls("o", G.BALL_OD, ORB_COLS[k_], "ball_o", G.BALL_COLS + k_, 2 * G.BALL_COLS)
-            for k_ in range(G.BALL_COLS):
-                balls("p", G.BALL_PD, PATH_COLS[k_], "ball_p", k_, G.BALL_COLS)
-            for k_ in range(G.BALL_COLS):
-                balls("o", G.BALL_OD, ORB_COLS[k_], "ball_o", k_, 2 * G.BALL_COLS)
         elif k == "meter":   # an IMAGE MOD's source, live
             x, y, w = c["x"], c["y"], c["w"]
-            d.text((x, y + 12), c["label"], font=font(20), fill=WHITE + (255,), anchor="lm")
-            strip = sk.save(meter_strip(w - 64, 14, colour=CYAN), "vd_meter_%d.png" % (w - 64))
-            dk = define("vdMeter_%d" % (w - 64), [], [filmstrip(strip, 101, w - 64, 14, "Horizontal")], ignore=True)
-            kids.append(placed(dk, c["key"], sk.index[c["key"]], (x + 64, y + 5, w - 64, 14), False))
-        elif k == "bars":
-            strip = sk.save(meter_strip(124, 14, colour=CYAN), "vd_bar.png")
-            dk = define("vdBar", [], [filmstrip(strip, 101, 124, 14, "Horizontal")], ignore=True)
-            for i, cl in enumerate("ABCD"):
-                bx = c["x"] + i * 166
-                d.text((bx, c["y"] + 11), cl, font=font(20), fill=WHITE + (255,), anchor="lm")
-                kids.append(placed(dk, "corner %s" % cl, sk.index["w" + cl.lower()], (bx + 24, c["y"] + 4, 124, 14), False))
+            sw = w - 68 + 14
+            sn = "vd_meter_%d.png" % sw
+            if sn not in sk.files:
+                sk.save(LK.light_strip(sw, 7, sw - 7, 12, 24), sn)
+            dk = define("vdMeter_%d" % sw, [], [filmstrip(sn, 101, sw, 24, "Horizontal")], ignore=True)
+            kids.append(placed(dk, key, sk.index[key], (x + 55, y + 3, sw, 24), False))
     return bg, kids + top
 
 
@@ -1364,7 +1246,9 @@ def main(skin):
         comps, _ = fn()
         bg, kids = build_page(sk, n, comps)
         bgname = "vd_bg_%d.png" % n
-        bg.convert("RGB").save(os.path.join(skin, bgname))
+        bg = bg.convert("RGB")
+        page_mark(bg, n)
+        bg.save(os.path.join(skin, bgname))
         sk.files.add(bgname)
         pages[name] = [sub("Background", "Image", {"version": 2, "imageType": "Regular", "colour": "0", "image": bgname},
                            B(0, 0, W, H))] + kids

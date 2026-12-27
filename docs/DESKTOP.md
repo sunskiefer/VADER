@@ -18,7 +18,10 @@ Then rescan plugins in your host. VADER is an instrument (no audio input, stereo
 - Linux: `~/.local/share/VADER/Shapes` (`$XDG_DATA_HOME` is honoured)
 
 The example shapes are put there the first time the plugin runs (once; the file `.examples_installed` marks it).
-Add your own pictures (PNG, JPG), SVG or OBJ files and pick them with the SHAPE field.
+Your own pictures (PNG, JPG), SVG and OBJ files can stay where they are (0.11.1): click **FILE** on the ORBIT or IMAGE page,
+then **ADD FOLDER**, and open any file in the folder you want. That file loads, and the folder is in the list from then on, under its own name,
+with its subfolders; WAV files in it are in the SAMPLES lists too. The folders are remembered in `folders.txt` next to the
+Shapes folder: delete a line there to take one out. Nothing is copied or moved. Names may be any length and in any letters.
 
 Since 0.10.6 the zip also carries a `Shapes` folder, like `Samples`: inside the VST3 bundle (`VADER.vst3/Contents/Resources/Shapes`)
 and beside the VST2 file (`Shapes` or `VADER Shapes`). Files in those folders are listed too, so a shape can travel with the
@@ -27,8 +30,8 @@ plugin; RESCAN (ORBIT page) picks up files added while the plugin runs.
 ## The window
 
 Resizable (it starts at 1280 x 668). The tabs on top are the pages of the Force's screen: MAIN, CORNERS, ORBIT,
-IMAGE, ARP, FX, MODE, VOICES, PLAY, TRAVEL, SAMPLES, WINDOW and SCREEN, which is the orbit view full size. Drag a control to change it, use the mouse wheel for
-fine steps, click twice quickly to reset it. Lists (preset, shape, modes) open as a popup; Esc closes it. The page
+IMAGE, ARP, FX, MODE, VOICES, PLAY, TRAVEL, SAMPLES and SCREEN, which is the orbit view full size. Drag a control to change it, use the mouse wheel for
+fine steps, click twice quickly to reset it. Lists (preset, shape, modes) open as a popup; Esc closes it. The 133 presets come in sheets of 60: BACK, NEXT or the mouse wheel; a click on the one you are on loads it again as saved. The page
 layouts and the parameters come from the same sources as the Force build, so they never drift apart. See the
 [user guide](USER_GUIDE.md) for what every control does.
 
@@ -54,6 +57,18 @@ The top line while plugging: FINDING THE FORCE... / PLUGGING IN... / CAN'T REACH
 is on) / FORCE HAS VADER x.y.z (the Force runs another version: both must run the same one, the parameters have to
 match). Click PLUG again to unplug; the window goes back to its own engine.
 
+While plugged in (0.11.1) the window turns to the page you open on the device, and the device to the page you open in the window (0.11.2; on
+an MPC, open each page there once by hand first). The SCREEN page is only in the window. Also, the lists of files, samples and slots are the
+device's own. How it knows the page: each page's picture has a few marked pixels in two corners, and the plugin looks for them in
+the picture on the display, a few times a second, only while a computer is plugged in. If a device doesn't let it look, the
+pages just don't follow. A file named `pagefollow.off` in the plugin's folder on the device switches it off.
+
+## The screen on a phone or tablet
+
+The ORBIT page shows an address under COMPANION SCREEN (0.11.1). Open it in the browser of a phone, tablet or another computer
+on the same network and it shows VADER's screen, like the Force's. It is there once the window has been opened. While plugged in, the address is the
+device's. Windows may ask once whether your DAW may use the network: allow it for private networks.
+
 The link uses the Force plugin's web port (6731, the companion screen's), so nothing else on the Force is touched:
 SSH, other plugins, the companion page on the phone all keep working beside it. Up to 8 devices (phones and desktops
 together) can be plugged in at once. The screen data is a few kilobytes a second; a loaded picture goes once.
@@ -65,14 +80,17 @@ Save your own sounds with **MY PRESETS** (ORBIT page, bottom right): turn SLOT, 
 Windows `%APPDATA%\VADER\User Presets`, Linux `~/.local/share/VADER/User Presets`.
 
 The Force plugin uses the same files: copy them into `L'Cronx - VST - VADER/User Presets/` on the Force, turn SLOT to the
-number and press LOAD. If a sound uses your own shape file, copy that shape into the Force's `Shapes` folder too.
+number and press LOAD. If a sound uses your own shape, picture or samples, copy those files to the Force too.
 Presets stored by a DAW (its own preset menu or the project) are not these files and do not load on the Force.
 This path has not been tried on a real Force yet.
 
 ## In the host
 
-- 147 automatable parameters (the global settings first, then the sound, then five momentary buttons).
-- Presets: the host's program list holds the 16 factory presets; the full sound is saved with the project.
+- Every control is an automatable parameter (the global settings first, then the sound, then the buttons).
+- Presets: a VST3 host that shows a plugin's program list shows the 133 names there; a VST2 host doesn't (DPF gives it one
+  program). The full sound is saved with the project and in the host's own presets.
+- A saved project or host preset loads as it was saved (0.11.1). Until 0.11.0 a host could save a button as pressed, and loading
+  then pressed it: RANDOMIZE changed the sound. Files saved that way load right in 0.11.1.
 - Any host sample rate works: the engine runs at 44.1 kHz and the plugin resamples (Kaiser windowed sinc, error
   better than -94 dB on the tones tested) and reports its latency. At exactly 44.1 kHz nothing is resampled.
 - MIDI timing is sample-accurate, and the arpeggiator follows the host's tempo and position.
@@ -101,7 +119,6 @@ No Steinberg SDK is needed: DPF provides the VST2 and VST3 interfaces from clean
 
 - 64-bit x86 only. No macOS build.
 - The host sees one program (DPF's VST2 limit); use the PRESET parameter or the PRESET field in the window.
-- Loading a shape through a file dialog is not in the window yet: put files in the Shapes folder.
-- The companion web screen and the QR code are Force-only; here the window is the screen.
+- The QR code and the name `vader.local` are the device's only; the address is on the ORBIT page.
 
 Third-party code: see [THIRD_PARTY.md](../desktop/THIRD_PARTY.md). VST is a trademark of Steinberg Media Technologies GmbH.

@@ -24,6 +24,10 @@ sim() {
   for q in "$@"; do QEMU=$(command -v "$q" || true); [ -n "$QEMU" ] && break; done
   [ -n "$QEMU" ] || { echo "arm_sim: none of $* found"; exit 1; }
   VADER_SLOW=1 $QEMU "$D/engine_test"   # emulated: the engine test's timing check is skipped
+  local P=$(echo $OBJS | tr ' ' '\n' | grep -v engine_test | tr '\n' ' ')   # 0.11.0: the presets and the PRO voices
+  $ZIG cc $TGT $FL -c test/pro_test.c -o "$D/pro_test.o"
+  $ZIG c++ $TGT -static "$D/pro_test.o" $P -lm -o "$D/pro_test"
+  $QEMU "$D/pro_test"
   if [ "${SERVERS:-}" = 1 ]; then   # the companion screen's server and PLUG, served by this CPU's code
     local E=$(echo $OBJS | tr ' ' '\n' | grep -v engine_test | tr '\n' ' ')
     $ZIG cc $TGT $FL -c test/skin_dump.c -o "$D/skin_dump.o"

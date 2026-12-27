@@ -73,8 +73,13 @@ modulation: there are no LFOs to patch, the shape *is* the modulation.
 On every page:
 - **VADER**, then the **readout**: the name and value of the last control you touched, and its line. Controls of a
   timbre show `[A]` or `[B]`; the main page's corner knobs also show the corner (A, B, C, D or ALL).
-- **PRESET**: drag it, or turn its Q-Link, to pick one of the 16 presets (MPC's own PRESET menu lists them too).
+- **PRESET**: tap the name: the list of all 133 presets opens. Tap a row to load it, turn the data wheel to go to the
+  next or the one before (one click, one preset), drag the bar or use UP / DOWN to look further, CLOSE when done. The wheel
+  works with the list closed too, once you have touched the field. In the desktop window the list is in sheets; BACK, NEXT
+  or the mouse wheel turn them, and a click on the preset you are on loads it again as it was saved.
 - **TIMBRE A / TIMBRE B**: which timbre the pages edit. See [Two timbres](#two-timbres).
+
+![the preset list](img/list_presets.png)
 
 ## MAIN page
 
@@ -164,9 +169,11 @@ ORBITER SYNC as on MAIN; **SYNC TO** sets how long one orbit takes when synced: 
 On an oscilloscope in X/Y mode, it draws the shape. A STAR sounds buzzy, a CIRCLE pure, a SPIRO rich. It turns with
 ROTATE and 3D SPIN.
 
-**SHAPE FILES**: FILE (drag it or turn its Q-Link to step through the files in the Shapes folders), **LOAD** (makes it
-the USER shape of the timbre you are editing), **RESCAN** (reads the folder again after you added files). The field
-shows LOADING..., LOADED, or why a file couldn't be read.
+**SHAPE FILES**: tap **FILE** and the list opens: `+` is a folder (tap it to go in, `< BACK` to come out), the rest are files;
+**tap a file and it loads**. The data wheel or the Q-Link steps through the files; **LOAD** then loads the one shown (an SVG or OBJ
+becomes the USER shape of the timbre you are editing, a PNG or JPG the picture of the IMAGE page). **RESCAN** reads the
+folders again after you added files. The field shows the file's name, LOADING..., NOT FOUND with the name of a file a preset
+asks for, or why a file couldn't be read.
 
 **VOICE**: OCTAVE (the timbre, -2 to +2), VOLUME (the timbre), DETUNE (unison spread, up to ±40 cents), GLIDE
 (portamento), VELOCITY (how much velocity changes the level; 0: none), UNISON (1, 2, 4 or 8 voices per note, spread in
@@ -188,7 +195,7 @@ the orbit line itself (turning, heading), and four MODs send those readings to t
 ### Loading a picture
 
 **PICTURE**: FILE, **LOAD**, **RESCAN**: the same file list as the ORBIT page. Load a PNG or JPG: the picture becomes the
-**IMAGE** the MODs read and the file field says `LOADED (IMAGE)`; the orbit stays on the SHAPE you have (a STAR orbiting
+**IMAGE** the MODs read and the file field shows its name; the orbit stays on the SHAPE you have (a STAR orbiting
 over your photo works), so the picture is never traced into a shape (0.10.7; before, its outline also took over the USER
 shape). The picture stays the IMAGE when you pick another SHAPE and until you load another PNG or JPG. Loading an SVG or
 OBJ changes the shape but keeps the picture. Pictures up to 96 MB and 24 megapixels load.
@@ -308,6 +315,9 @@ draws nothing while you play, so the sound gets the whole machine.
    folder, shows in the SHAPE FILES list, and plays at once as the edited timbre's shape (see
    [Your own shapes](#your-own-shapes) for what makes a good one). Up to 16 MB.
 
+The desktop plugin has the same page (0.11.1): open its window and use the address on its ORBIT page. Windows may ask once
+whether your DAW may use the network: allow it for private networks.
+
 Several devices can watch at once. The page needs only the local network, nothing from the internet.
 
 ### PLUG: the desktop VADER as the Force's screen
@@ -317,7 +327,9 @@ the window on your PC becomes the Force's VADER, screen and controls. The Force 
 orbiter, the balls, every mode's movement, 60 times a second) and every value that changes; the PC draws it large
 and sharp, and a control moved on the PC changes the Force at once. The Force keeps making the sound; the PC plugin is
 silent while plugged in. PLUG finds the Force on the network by itself; if not, right-click PLUG and type the address
-from the ORBIT page. Both must run the same VADER version.
+from the ORBIT page. Both must run the same VADER version. While plugged in, the window turns to the page you open on the
+Force (0.11.1), and the Force turns to the page you open on the desktop (0.11.2: it taps the page's tab on its own screen; on an MPC,
+open each page there once by hand first). Its lists of files are the Force's own.
 
 ## Your own shapes
 
@@ -326,8 +338,16 @@ Put files in either place:
 - a folder called **`VADER Shapes`** at the top of your SD card or USB drive (make it on your computer, copy your files in,
   put the card or drive in the Force). Its files show with the drive's name in front, like `[CARD] logo.svg`.
 
-Subfolders work, two levels deep. On the ORBIT page: press **RESCAN** if you just added files, pick the FILE, press
-**LOAD**. The shape becomes the USER shape of the timbre you are editing.
+Subfolders work, two levels deep. On the ORBIT page: press **RESCAN** if you just added files, tap **FILE**, open the
+folder, tap the file. In the desktop window the list also has **ADD FOLDER**: open any file in a folder of yours and that
+folder is in the list from then on (see [DESKTOP.md](DESKTOP.md#shapes-folder)).
+
+**Names.** Files need no special name. Keep them where they are, and call them what you like: any length, spaces, any
+letters. A long name is shown with its middle left out (`a very long pic...final 07.png`) and loads whole. The ending
+says what it is: `.png`, `.jpg`, `.jpeg`, `.svg`, `.obj` for shapes and pictures, `.wav` for samples. Other kinds (`.webp`,
+`.heic`, `.gif`) are not listed: save them as PNG or JPG first. VADER lists up to 500 files.
+
+![the FILE list](img/list_files.png)
 
 | Format | What VADER uses |
 |---|---|
@@ -341,8 +361,9 @@ Tips:
 - Size and position don't matter: every shape is centred and fitted in the square, keeping its proportions.
 - A wide shape reaches the side corners (A/C and B/D); a tall one the top and bottom corners. Rotate it (ROTATE) to
   change which corners it visits.
-- The project saves the file's name. When it opens again, VADER loads the file again; if it has gone (or the card is
-  out), the timbre plays a CIRCLE.
+- The project and every preset save the file's name and folder. When it opens again, VADER loads the file again, also when
+  it has moved to another folder. If it isn't there (or the card is out), the field says NOT FOUND with its name, no other
+  file takes its place, and the timbre plays a CIRCLE. Put it back and press RESCAN: it loads.
 - A PNG or JPG is also the IMAGE the [IMAGE page](#image-page) reads.
 
 ### Your shape on the screen (an experiment)
@@ -388,20 +409,31 @@ PARAMECIA, CLUMP SWARM) play the crowd's centre; the other dots show on the scre
 **VOICES.** Each corner plays VADER's own generators (SYNTH) or a ZYNTH voice (ANALOG, TRIO, WAVE, CHIP, MACRO, WHEEL,
 VOICE, NOISE, TONE, METAL, BAZZ, DRONE, TEXTURE, FX) with four character knobs, named live. The filter stays VADER's own.
 
+The **PRO voices** (0.11.0) are the oscillators of my PrLogueXXL synth. The envelope, the filter and the effects are VADER's.
+
+| Voice | Its four sliders |
+|---|---|
+| **PRO VCO** | WAVE (SQR, TRI, SAW), SHAPE (the square's width, the triangle's folds, the saw's even harmonics), VCO 2 PITCH (-12 to +12 semitones), CROSS MOD (oscillator 1 moves the pitch of oscillator 2) |
+| **PRO NOISE** | TYPE (HIGH, LOW, PEAK, DEC: a stepped digital noise), COLOUR (where it sits), WIDTH, KEY TRACK (how much it follows the keys) |
+| **PRO WAVES** | WAVE A (A1 to C14) and WAVE B (D1 to F16), KORG's wavetables; MIX blends the two, SHAPE adds the sub wave and drifts B against A |
+| **PRO VPM** | TYPE (16: SIN1-4, SAW1-2, SQU1-2, FAT1-2, AIR1-2, DCY1-2 decay by themselves, CRP creeps in, THR is a throat), DEPTH, RATIO, FEEDBACK |
+
+**The sample window** (0.11.0: it had a page of its own, WINDOW) is at the bottom of this page, for the corner picked in
+CORNER SELECT (ALL: every corner). START and END cut the sample; LENGTH plays only that part of the cut. A loop fits what
+is left to its bars. The three sliders and CORNER SELECT are on the Q-Links as the set SAMPLE.
+
 ![the VOICES page](img/voices.png)
 
 **SAMPLES.** Put WAV files in the plugin's `Samples` folder (or `VADER Samples` on a card or drive) and press rescan.
 Pick one per corner from its SAMPLE dropdown (0.10.3): tap the field, the list drops down with a scrollbar (drag it,
-turn the data wheel after touching it, or UP / DOWN), tap a file, CLOSE. MODE decides what the corner plays (0.10.7): OFF, only the corner's voice from the VOICES page;
+turn the data wheel for the next file, or UP / DOWN), tap a file, CLOSE. MODE decides what the corner plays (0.10.7): OFF, only the corner's voice from the VOICES page;
 ONE SHOT (plays it once) or LOOP 1-4 BARS (fits it to the tempo), only the sample, never the voice (silence while the
-file loads or when it is not found). MODE starts OFF; the SAMPLE number stays when you switch to OFF, and stops at the
-last file found. Every sample is rooted on C2 and follows
-the keys from there. The WINDOW page cuts the selected corner's sample with START, END and LENGTH. Files up to 30 s;
+file loads). A sound saves its samples by name (0.11.1): if one isn't on this device the field says NOT FOUND with its name
+and the corner plays its voice, never another sample. MODE starts OFF; the SAMPLE stays when you switch to OFF. Every sample is rooted on C2 and follows
+the keys from there. START, END and LENGTH, at the bottom of the VOICES page, cut the selected corner's sample. Files up to 30 s;
 the example set is named vader 1 to vader 54 (docs/SAMPLE-NAMES.txt lists the originals).
 
 ![the SAMPLES page](img/samples.png)
-
-![the WINDOW page](img/window.png)
 
 **PLAY.** SELF PLAY fires notes from a scale by itself, DRONE holds a chord, VOICE MODE is POLY, DUAL or MONO,
 RANDOMIZE makes a new sound (HOW FAR sets the change) and UNDO brings the last one back. VOICE LIMIT caps the notes and
@@ -421,7 +453,7 @@ instead of semitones; LIMITER is a soft ceiling for that corner.
 
 ## Presets and saving
 
-22 presets, in the PRESET field and MPC's PRESET menu. Presets 16 to 21 are the sample presets: SAMPLE DRONES, SAMPLE ATMOS, SAMPLE PADS, SAMPLE BELLS, SAMPLE PLAY and SAMPLE TEXTURES.
+133 presets, in the field at the top right of every page. 0 to 21 are VADER's own. Presets 16 to 21 are the sample presets: SAMPLE DRONES, SAMPLE ATMOS, SAMPLE PADS, SAMPLE BELLS, SAMPLE PLAY and SAMPLE TEXTURES.
 
 | # | Preset | |
 |---|---|---|
@@ -442,24 +474,71 @@ instead of semitones; LIMITER is a soft ceiling for that corner.
 | 14 | AIR SPIRO | airy spectra on a spirograph, long reverb |
 | 15 | SHAPE SCOPE | the SHAPE SOUND up front |
 
-A preset keeps what you are editing (timbre, corner), the ALT switch, the file and the voice count.
+The **SunsKiefer presets** (0.11.0), 111 sounds made on the desktop version:
+
+| Presets | Names |
+|---|---|
+| 22 | ATRK MDNSS 1 |
+| 23 to 24 | BSS SLF 1, 2 |
+| 25 | CRY BB CRY 1 |
+| 26 | DLY BNC PIAN 1 |
+| 27 to 33 | DLY ELC PIAN 1, 2, 3, 4, 5, 6, 7 |
+| 34 to 39 | DUB SKY 1, 2, 3, 4, 5, 6 |
+| 40 to 48 | EURK 01, 02, 03, 04, 05, 06, 07, 08, 09 |
+| 49 to 61 | EVLV DRK ZMMR 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 10.1, 11, 12 |
+| 62 to 65 | FX DGTL WARS 1, 2, 3, 4 |
+| 66 to 70 | FX EXPLS 1, 2, 3, 4, 5 |
+| 71 | FX RSR 1 |
+| 72 to 75 | FX SLF 1, 2, 3, 4 |
+| 76 to 79 | FX SPRO 1, 2, 3, 4 |
+| 80 | HLUM FADE 1 |
+| 81 to 84 | MNTR 1, 2, 3, 4 |
+| 85 | MSK BOX 1 |
+| 86 | NRML TN 1 |
+| 87 | NSE SELF OM 1 |
+| 88 | NSE SELF TNDR 1 |
+| 89 to 90 | ORB OSC BD 1, 2 |
+| 91 | ORB OSC DUB 1 |
+| 92 | ORB PERC BTRFL 1 |
+| 93 | ORB PERC HRSE 1 |
+| 94 to 97 | ORB PERC MLD 1, 2, 3, 4 |
+| 98 | ORQ SNR 1 |
+| 99 to 100 | PRC FX 1, 2 |
+| 101 to 104 | PRC TKN 1, 2, 3, 4 |
+| 105 to 108 | SNTH BLW 1, 2, 3, 4 |
+| 109 | SNTH BNC BF 1 |
+| 110 | SNTH BNC ORC 1 |
+| 111 to 112 | SNTH BNC TKN 1, 2 |
+| 113 | SNTH MKCH 1 |
+| 114 to 122 | SNTH SLF 1, 2, 3, 4, 5, 6, 7, 8, 8.1 |
+| 123 to 126 | SNTH THN VC 1, 2, 3, 4 |
+| 127 | SNTH TkN 1 |
+| 128 to 129 | VOC 01, 02 |
+| 130 to 132 | WRLD INST 1, 2, 3 |
+
+Some of them play a drawing that comes with VADER (`wave.svg`, `gear.png`) and samples of the example set: the preset loads
+them by itself. A preset made without a file has none: whatever was loaded before is gone, so it always sounds the same.
+
+A preset keeps what you are editing (timbre, corner), the ALT switch and the voice count.
 
 **MY PRESETS** (ORBIT page, bottom right): 999 slots for your own sounds.
 - **Save**: turn **SLOT** to a number (it shows `empty` or `saved`), press **SAVE**. It shows `SAVED`. Saving to a
   slot that has a sound replaces it.
 - **Load**: turn SLOT to a saved one, press **LOAD**. It shows `LOADED` (or `EMPTY SLOT`).
-- A slot holds everything: both timbres, the effects, the arpeggiator and the name of the loaded shape file.
+- A slot holds everything: both timbres, the effects, the arpeggiator, and the names of the loaded shape or picture and of the
+  four samples.
 - They are files in `L'Cronx - VST - VADER/User Presets/` (`USER 001.vader` ...): copy that folder to back them up
   or to take them to another Force.
 - **Between the Force and the desktop plugins (VST3/VST2, Windows and Linux):** the same files work in both. Copy the
   `USER ###.vader` files across and load them with MY PRESETS. Desktop folders: Windows `%APPDATA%\VADER\User Presets`,
-  Linux `~/.local/share/VADER/User Presets`. A sound that uses your own shape file stores only the file's name, so copy
-  that shape into the other plugin's `Shapes` folder too. Presets saved in a DAW's own preset menu or project are not
+  Linux `~/.local/share/VADER/User Presets`. A sound that uses your own shape, picture or samples stores their
+  names, not the files, so copy those files across too (into any of the folders VADER lists). Presets saved in a DAW's own preset menu or project are not
   these files and do not load on the Force.
 
 Your sound is also saved with the MPC project or program, as with any plugin.
 
-Changing preset (or loading a slot) stops every note that was playing, so nothing keeps sounding.
+Changing preset (or loading a slot or a project) stops the old sound at once: its notes, its delay (HOLD too), its chorus and
+its reverb (0.11.1). A preset with the delay on HOLD first records what you play, one TIME long, and loops that.
 
 ## Q-Links
 
@@ -512,7 +591,7 @@ precisely (MPC's knob overlay).
   lower ORBIT SIZE to mix more.
 - **Clicks on fast orbits**: that's the mix changing very fast (ORBIT SPEED near the top is meant to buzz). Lower it, or
   raise SUBORBIT SIZE so the jumps are smoothed.
-- **"NO FILES IN Shapes/"**: put files in the plugin's Shapes folder or `VADER Shapes` on the card, and press RESCAN.
+- **"NO FILES FOUND"**: put files in the plugin's Shapes folder or `VADER Shapes` on the card, and press RESCAN.
 - **A MOD does nothing**: its AMOUNT is 0, or (BRIGHT, HUE, COLOUR, DEPTH) no PNG or JPG has been loaded yet. Watch NOW
   on the IMAGE page: if it doesn't move, the orbiter isn't crossing anything (try a bigger ORBIT SIZE or SUBORBIT SIZE).
 - **A file won't load**: the field says why (not an SVG/OBJ/PNG/JPG, no lines found, no shape found in the picture).

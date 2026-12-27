@@ -32,6 +32,7 @@ typedef struct {
     float bx[16], by[16];
     int pgctr;                                          /* 0.8: MIDI CC 22 (back) / 23 (forward) presses counted, for the desktop to turn its pages */
     float style;                                        /* 0.8: 0 the glowing line, 1 a dotted cloud with a slow 3D turn */
+    int page;                                           /* 0.11.1: the page on the device's screen (0 MAIN ..), -1: not known */
     float ps, pe;                                       /* the part of the path used (PATH START, END): markers when not the whole */
 } ovl_view_t;
 /* and the shape, published when it changes (overlay_publish_shape) */
@@ -68,9 +69,18 @@ void overlay_stop(overlay_t *o);
 void overlay_publish(overlay_t *o, const ovl_view_t *v);   /* audio thread, every block */
 void overlay_publish_shape(overlay_t *o, const ovl_shape_t *sh);   /* audio thread, when the shape or picture changes */
 int overlay_live(const overlay_t *o);                      /* 1: the plane is up: the tile screen can rest */
+/* 0.11.1: which of VADER's pages is on the display (PLUG: the desktop turns to it). want: look (a few times a second); -1: not known */
+void overlay_page_open(const char *plugin_dir);
+void overlay_page_close(void);
+void overlay_page_start(int want);
+int overlay_page(void);
+void overlay_page_ask(int page);   /* 0.11.2: PLUG: open this page on the display (its tab is tapped, see overlay.c) */
 /* the snapshots, for another reader (the web server): consistent copies */
 void overlay_read_view(overlay_t *o, ovl_view_t *v);
 void overlay_read_shape(overlay_t *o, ovl_shape_t *sh);
 unsigned overlay_shape_version(overlay_t *o);
 int overlay_render_test(const ovl_shape_t *sh, const ovl_view_t *v, uint8_t *out, uint32_t pitch);   /* one frame, offline */
+void overlay_page_fake(int page);   /* the tests: as if the display showed this page */
+int overlay_page_asked(void);       /* the tests: the page the desktop asked for, or -1 */
+int overlay_page_test(uint8_t *xrgb, int w, int h, int pitch);
 int overlay_find_test(uint8_t *xrgb, int w, int h, int pitch, int *bx, int *by);   /* the box finder on a picture of the caller's */

@@ -13,10 +13,10 @@ namespace fs = std::filesystem;
 
 static std::string dataRoot() {
 #ifdef _WIN32
-    const char *a = getenv("APPDATA");
-    if (a && *a) return a;
-    const char *u = getenv("USERPROFILE");
-    return u && *u ? std::string(u) + "\\AppData\\Roaming" : std::string();
+    const wchar_t *a = _wgetenv(L"APPDATA");   /* 0.11.1: UTF-8 from here on, whatever letters the user's folder has */
+    if (a && *a) return fs::path(a).u8string();
+    const wchar_t *u = _wgetenv(L"USERPROFILE");
+    return u && *u ? (fs::path(u) / "AppData" / "Roaming").u8string() : std::string();
 #else
     const char *x = getenv("XDG_DATA_HOME");
     if (x && *x) return x;
@@ -51,12 +51,46 @@ std::string vaderShapesDir() {
         if (m) m << "1\n";
     }
     std::string s = shapes.u8string();
-#ifdef _WIN32
-    char sh[1024];
-    DWORD n = GetShortPathNameA(s.c_str(), sh, sizeof sh);
-    if (n > 0 && n < sizeof sh) s = sh;
-#endif
     for (char &c : s)
         if (c == '\\') c = '/';
     return s;
+}
+
+/* 0.11.1: the folders added in the window, one a line in folders.txt beside the Shapes folder. The files stay where they are */
+static fs::path foldersFile() {
+    const std::string root = dataRoot();
+    return root.empty() ? fs::path() : fs::u8path(root) / "VADER" / "folders.txt";
+}
+std::vector<std::string> vaderFolders() {
+    std::vector<std::string> out;
+    const fs::path p = foldersFile();
+    if (p.empty()) return out;
+    std::ifstream f(p, std::ios::binary);
+    std::string l;
+    while (std::getline(f, l)) {
+        while (!l.empty() && (l.back() == '\r' || l.back() == ' ')) l.pop_back();
+        if (!l.empty()) out.push_back(l);
+    }
+    return out;
+}
+bool vaderAddFolder(const std::string &dir) {
+    if (dir.empty() || dir.find('|') != std::string::npos || dir.find('\n') != std::string::npos) return false;
+    std::vector<std::string> v = vaderFolders();
+    for (const std::string &x : v) if (x == dir) return false;
+    const fs::path p = foldersFile();
+    if (p.empty()) return false;
+    std::ofstream f(p, std::ios::binary | std::ios::app);
+    if (!f) return false;
+    f << dir << "\n";
+    return true;
+}
+std::ifstream vaderOpenIn(const std::string &p) { return std::ifstream(fs::u8path(p)); }
+std::ofstream vaderOpenOut(const std::string &p) { return std::ofstream(fs::u8path(p)); }
+std::string vaderFromAnsi(const std::string &p) {
+#ifdef _WIN32
+    wchar_t w[2048];
+    if (MultiByteToWideChar(CP_UTF8, MB_ERR_INVALID_CHARS, p.c_str(), -1, w, 2048) > 0) return p;
+    if (MultiByteToWideChar(CP_ACP, 0, p.c_str(), -1, w, 2048) > 0) return fs::path(w).u8string();
+#endif
+    return p;
 }

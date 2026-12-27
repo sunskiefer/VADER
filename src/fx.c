@@ -2,6 +2,7 @@
  * ping-pong delay (time, feedback; synced or free), a reverb (size, colour), then the master volume and a soft
  * limiter so nothing clips on MPC's mixer. Stereo float, 44.1 kHz. */
 #include <math.h>
+#include <stddef.h>
 #include <stdlib.h>
 #include <string.h>
 #include "vader.h"
@@ -31,11 +32,20 @@ struct fx_s {
     float ap[4][400];
     int ap_w[4];
     float rev_mod;
+    int hold_need;             /* 0.11.1: 1 after fx_clear: HOLD first records one TIME of what is played, then loops it */
+    long hold_got;
+    int dly_n;                 /* 0.11.2: how much of the delay's line is this sound's; further back is silence */
 };
 
 fx_t *fx_new(void) { return calloc(1, sizeof(fx_t)); }
 void fx_free(fx_t *f) { free(f); }
-void fx_clear(fx_t *f) { memset(f, 0, sizeof *f); }
+/* 0.11.2: the delay's line (700 KB) is not wiped but counted as empty from here back: wiping it took too long inside a block of sound */
+void fx_clear(fx_t *f) {
+    size_t a = offsetof(fx_t, dly), b = offsetof(fx_t, dly_w);
+    memset(f, 0, a);
+    memset((char *)f + b, 0, sizeof *f - b);
+    f->hold_need = 1;
+}
 
 static inline float soft(float x) {   /* a cheap tanh */
     if (x > 3) return 1;
@@ -52,6 +62,8 @@ static inline float read_frac(const float *buf, int len, int w, float d) {
     int j = i + 1 >= len ? 0 : i + 1;
     return buf[i] + (buf[j] - buf[i]) * fr;
 }
+
+static inline float read_dly(const fx_t *f, const float *buf, float d) { return d > (float)f->dly_n ? 0 : read_frac(buf, DLY_MAX, f->dly_w, d); }
 
 void fx_process(fx_t *f, const fx_params_t *p, float *L, float *R, int n) {
     /* ---- drive: a tilt (colour) into a soft clipper, level kept */
@@ -90,7 +102,7 @@ void fx_process(fx_t *f, const fx_params_t *p, float *L, float *R, int n) {
     }
     /* ---- delay (0.8: the delay of LXRXXL ZYNTH, from its manual: TAPE or DIGITAL, HOLD, ADD, REVERSE) */
     {
-        const int tape = p->dly_tape, hold = p->dly_hold, add = p->dly_add, rev = p->dly_rev;
+        const int tape = p->dly_tape, add = p->dly_add, rev = p->dly_rev;
         float target = p->dly_sec * SR;
         if (target < 32) target = 32;
         if (target > DLY_MAX - 4) target = DLY_MAX - 4;
@@ -103,9 +115,15 @@ void fx_process(fx_t *f, const fx_params_t *p, float *L, float *R, int n) {
             f->dly_time_s = target;
             f->dly_xfade = 0.f;
         }
+        if (!p->dly_hold) f->hold_need = 0;
+        int hold = p->dly_hold && !f->hold_need;
         if (!hold) f->dly_hold_len = tape ? f->dly_time_s : target;
         for (int i = 0; i < n; i++) {
             float d, wet[2];
+            if (f->hold_need) {   /* from the first sound on, one TIME of it: then the loop closes */
+                if (f->hold_got || fabsf(L[i]) + fabsf(R[i]) > 1e-4f) f->hold_got++;
+                if (f->hold_got > (long)f->dly_hold_len) { f->hold_need = 0; f->hold_got = 0; hold = 1; }
+            }
             f->dly_fbsm += 0.001f * (fbT - f->dly_fbsm);
             if (tape) {
                 f->dly_time_s += 0.00012f * (target - f->dly_time_s);   /* the tape's slew: a change bends the pitch */
@@ -123,10 +141,10 @@ void fx_process(fx_t *f, const fx_params_t *p, float *L, float *R, int n) {
                     float win = d > DLY_MAX / 2 - 4 ? DLY_MAX / 2 - 4 : d;
                     float j0 = (float)(f->dly_rev_pos % (int)win), j1 = fmodf(j0 + win * 0.5f, win);
                     float w0 = 1.f - fabsf(2.f * j0 / win - 1.f), w1 = 1.f - fabsf(2.f * j1 / win - 1.f);
-                    y = read_frac(bf, DLY_MAX, f->dly_w, 2.f * j0 + 1.f) * w0 + read_frac(bf, DLY_MAX, f->dly_w, 2.f * j1 + 1.f) * w1;
+                    y = read_dly(f, bf, 2.f * j0 + 1.f) * w0 + read_dly(f, bf, 2.f * j1 + 1.f) * w1;
                 } else if (!tape && f->dly_xfade < 1.f && !hold) {
-                    y = read_frac(bf, DLY_MAX, f->dly_w, f->dly_old) * (1.f - f->dly_xfade) + read_frac(bf, DLY_MAX, f->dly_w, d) * f->dly_xfade;
-                } else y = read_frac(bf, DLY_MAX, f->dly_w, d);
+                    y = read_dly(f, bf, f->dly_old) * (1.f - f->dly_xfade) + read_dly(f, bf, d) * f->dly_xfade;
+                } else y = read_dly(f, bf, d);
                 wet[c] = y;
             }
             if (rev) f->dly_rev_pos++;
@@ -136,7 +154,7 @@ void fx_process(fx_t *f, const fx_params_t *p, float *L, float *R, int n) {
                 const float sin_ = c ? R[i] : L[i];
                 float wr;
                 if (hold) {   /* the buffer loops TIME long; ADD layers the input on it */
-                    float loop = read_frac(bf, DLY_MAX, f->dly_w, f->dly_hold_len);
+                    float loop = read_dly(f, bf, f->dly_hold_len);
                     wr = loop + (add ? soft(sin_) * 0.7f : 0.f);
                     wr = soft(wr * 0.98f);
                 } else {
@@ -151,6 +169,7 @@ void fx_process(fx_t *f, const fx_params_t *p, float *L, float *R, int n) {
                 if (c) R[i] += p->dly_mix * wet[c]; else L[i] += p->dly_mix * wet[c];
             }
             if (++f->dly_w >= DLY_MAX) f->dly_w = 0;
+            if (f->dly_n < DLY_MAX) f->dly_n++;
         }
     }
     /* ---- reverb: two allpasses into an 8-line feedback network (Hadamard) */

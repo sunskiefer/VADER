@@ -4,8 +4,8 @@ tiles, the envelope line, the corner bars and every value come from the engine, 
 
     python3 tools/preview.py "<skin>/Plugin Skins" <out dir> [preset] [shape] [file]
 
-MPC draws its live text in Titillium Web; this preview uses Chakra Petch (bundled) for it, so the values' letter shapes
-differ a little. Popup lists are drawn closed."""
+MPC draws its live text in Titillium Web; this preview uses the font TITILLIUM names for it, else Outfit (bundled), whose letter
+shapes differ a little. Popup lists are drawn closed."""
 import json
 import os
 import subprocess
@@ -14,11 +14,11 @@ import sys
 from PIL import Image, ImageDraw, ImageFont
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
-FONT = os.path.join(ROOT, "art", "fonts", "ChakraPetch-SemiBold.ttf")
+FONT = os.environ.get("TITILLIUM") or os.path.join(ROOT, "art", "fonts", "Outfit-Regular.ttf")   # TITILLIUM=<TitilliumWeb-SemiBold.ttf>: the values as MPC writes them
 
 
 def dump(args):
-    out = subprocess.run([os.path.join(ROOT, "build", "host", "skin_dump")] + args, cwd=ROOT, capture_output=True,
+    out = subprocess.run([*(os.environ.get("VADER_SKIN_DUMP") or os.path.join(ROOT, "build", "host", "skin_dump")).split()] + args, cwd=ROOT, capture_output=True,
                          text=True, check=True).stdout
     vals = {}
     for line in out.splitlines():
@@ -104,7 +104,7 @@ def main(skin, out_dir, args):
                     page.alpha_composite(img(data["onImage" if on else "offImage"]).resize((pw, ph)), (x + px, y + py))
                 elif pdx["type"] == "Label":
                     st = data["textStyle"]
-                    f = ImageFont.truetype(FONT, int(st["font"]["height"] * 0.9))
+                    f = ImageFont.truetype(FONT, round(st["font"]["height"] / 1.52))
                     col = "#" + st["colour"][2:]
                     just = st["justification"]
                     dd = ImageDraw.Draw(page)

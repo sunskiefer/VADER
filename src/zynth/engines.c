@@ -3,6 +3,7 @@
 #include <stdio.h>
 #include <string.h>
 #include "eng_dsp.h"
+#include "eng_pro.h"
 
 float ENG_SIN[SIN_SIZE + 1];
 float ENG_HANN[257];
@@ -117,6 +118,34 @@ void eng_value_text(int type, int sl, float v, char *buf, int n, int full)
     if (sl == PR_FINE) { signed_text((v - .5f) * 200.f, "CENTS", buf, n, full); return; }
     if (sl == PR_ENV_A || sl == PR_ENV_B || sl == PR_VEL) { signed_text((v - .5f) * 200.f, "%", buf, n, full); return; }
     switch (type) {
+    case ENG_PRO_VCO: {
+        static const char *const W[3] = {"SQR", "TRI", "SAW"};
+        if (sl == 0) s = W[k];
+        else if (sl == 2) { snprintf(buf, (size_t)n, k > 12 ? "+%d" : "%d", k - 12); return; }
+        break;
+    }
+    case ENG_PRO_NOISE: {
+        static const char *const T[4] = {"HIGH", "LOW", "PEAK", "DEC"};
+        if (sl == 0) s = T[k];
+        break;
+    }
+    case ENG_PRO_WAVES: {   /* KORG's tables: A 16, B 16, C 14 / D 13, E 15, F 16 */
+        static const int CA[3] = {16, 16, 14}, CB[3] = {13, 15, 16};
+        if (sl < 2) {
+            const int *c = sl ? CB : CA;
+            int i = k, b = 0;
+            while (b < 2 && i >= c[b]) i -= c[b++];
+            snprintf(buf, (size_t)n, "%c%d", (sl ? 'D' : 'A') + b, i + 1);
+            return;
+        }
+        break;
+    }
+    case ENG_PRO_VPM: {
+        static const char *const T[16] = {"SIN1", "SIN2", "SIN3", "SIN4", "SAW1", "SAW2", "SQU1", "SQU2", "FAT1", "FAT2",
+                                          "AIR1", "AIR2", "DCY1", "DCY2", "CRP", "THR"};
+        if (sl == 0) s = T[k];
+        break;
+    }
     case ENG_ANALOG:
         if (sl == 3) s = AN_INT[k];
         else if (sl == 1) { snprintf(buf, (size_t)n, full ? "%d %%" : "%d", (int)(50.f - 45.f * v + .5f)); return; }
@@ -246,6 +275,10 @@ void eng_render(Eng *e, const EngIn *in, float *out, int n)
     case ENG_DRONE: drone_render(&e->u.dr, in, out, n); break;
     case ENG_TEXTURE: texture_render(&e->u.tx, in, out, n); break;
     case ENG_FX: fx_render_voice(&e->u.fx, in, out, n); break;
+    case ENG_PRO_VCO: provco_render(&e->u.pv, in, out, n, e->fresh); break;
+    case ENG_PRO_NOISE: pronoise_render(&e->u.pn, in, out, n, e->fresh); break;
+    case ENG_PRO_WAVES: prowaves_render(&e->u.pw, in, out, n, e->fresh); break;
+    case ENG_PRO_VPM: provpm_render(&e->u.pm, in, out, n, e->fresh); break;
     case ENG_MACRO: case ENG_WAVE: case ENG_PHYS:
         if (e->mi) { mi_render(e->mi, e->type, in, out, n); break; }
         memset(out, 0, sizeof(float) * (size_t)n);

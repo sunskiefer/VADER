@@ -32,6 +32,9 @@ public:
     void uiReadout(char *buf, int n) const;                /* the line the Force shows across the top: "NAME   value" */
     void uiText(int slot, char *buf, int n) const;         /* VG_TEXT_PARS[slot]'s text: FILE, MY PRESET SLOT, PRESET, SHAPE */
     bool uiPresetName(int i, char *buf, int n);
+    std::string uiWebAddress();                            /* 0.11.1: where a phone or tablet opens this screen (the Force's page while plugged) */
+    void uiShare();                                        /* the window is open: the screen page is served from now on */
+    void uiPickedFile(const std::string &path);            /* a file chosen in the file dialog: its folder joins the lists, the file loads */
     void uiRow(int corner, int row, char *buf, int n) const;   /* 0.10.3: a pick list's row text */
     overlay_t *uiViewBus() { return fMirror.plugged() ? fMirror.bus() : fBus; }   /* the orbit screen's data: the Force's while plugged */
     /* PLUG (0.9): the window's button. plug("") finds the Force on the network; an address (or address:port) is remembered */
@@ -50,7 +53,7 @@ protected:
     const char *getMaker() const override { return "L'Cronx"; }
     const char *getHomePage() const override { return "https://github.com/sunskiefer/VADER"; }
     const char *getLicense() const override { return "Proprietary / see repository LICENSE"; }
-    uint32_t getVersion() const override { return d_version(0, 9, 0); }
+    uint32_t getVersion() const override { return d_version(0, 11, 1); }
     int64_t getUniqueId() const override { return d_cconst('A', 'n', 'V', 'd'); }
 
     void initParameter(uint32_t index, Parameter &p) override;
@@ -91,8 +94,9 @@ private:
     mutable std::atomic_flag fTextLock = ATOMIC_FLAG_INIT;
     char fReadout[96];
     char fTexts[VG_NTEXT][96];
-    char fRows[4][VG_PICK_ROWS][96];   /* 0.10.3: the SAMPLES page's pick lists, as the engine writes them */
-    std::string fPresetNames[16];
+    char fRows[VG_NPICK][VG_PICK_ROWS][96];   /* 0.10.3: the SAMPLES page's pick lists, as the engine writes them */
+    char fWeb[96] = "";
+    std::string fPresetNames[VG_NPRESET];
     VaderResampler fRes;
     Ev fEv[EVMAX];
     int fEvHead = 0, fEvTail = 0;           /* the queue, in order of arrival (the host sorts them) */
@@ -105,6 +109,10 @@ private:
     std::string fForceAddr, fAddrFile;       /* the Force's address last used, and where it is kept */
     std::vector<MirrorClient::Delta> fDeltas;
     std::string fStateIn;
+    bool foreign(int eng) const;             /* PLUG: a number that is a place in the Force's own file lists */
+    bool fMirTxt = false;                    /* the lists and file fields show the Force's texts */
+    std::chrono::steady_clock::time_point fTrigAt[VG_NEXP];
+    void folders();                          /* hands the added folders to the engine */
     void mirrorApply();                      /* what the Force sent, into the engine (under fMutex) */
     DISTRHO_DECLARE_NON_COPYABLE_WITH_LEAK_DETECTOR(VaderPlugin)
 };

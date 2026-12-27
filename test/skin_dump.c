@@ -9,6 +9,8 @@
 #include <unistd.h>
 #include "engine.h"
 #include "params.h"
+void overlay_page_fake(int page);
+int overlay_page_asked(void);
 
 int main(int argc, char **argv) {
     const mpc_engine_t *E = mpc_engine();
@@ -41,7 +43,8 @@ int main(int argc, char **argv) {
     int16_t out[256];
     int nb = getenv("VADER_BLOCKS") ? atoi(getenv("VADER_BLOCKS")) : 345 * 2 + 37;   /* how long it plays first */
     int realtime = getenv("VADER_REALTIME") != NULL;   /* the server test: play at the real pace, until killed */
-    for (int i = 0; i < nb; i++) { E->render(s, out, 128); if (realtime) usleep(2900); }
+    const char *pf = getenv("VADER_PAGE_FILE");   /* the PLUG test: the page the display "shows", as a number in a file */
+    for (int i = 0; i < nb; i++) { if (pf && i % 50 == 0) { int q = overlay_page_asked(); if (q >= 0) { FILE *w = fopen(pf, "w"); fprintf(w, "%d", q); fclose(w); } FILE *f = fopen(pf, "r"); int pg; if (f) { if (fscanf(f, "%d", &pg) == 1) overlay_page_fake(pg); fclose(f); } } E->render(s, out, 128); if (realtime) usleep(2900); }
     for (int i = 0; i < NPARAMS; i++) {
         const param_t *p = &PARAMS[i];
         char v[256] = "", d[256] = "";

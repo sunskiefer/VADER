@@ -779,6 +779,7 @@ public:
             const char* key   = (const char*)ptr;
             const char* value = nullptr;
             size_t size, bytesRead = 0;
+            bool stateIsEverything = false; // VADER 0.11.1
 
             while (bytesRead < chunkSize)
             {
@@ -790,6 +791,9 @@ public:
                 bytesRead += size;
 
                 setStateFromUI(key, value);
+               #ifdef DISTRHO_PLUGIN_STATE_IS_EVERYTHING
+                stateIsEverything = stateIsEverything || value[0] != '\0';
+               #endif
 
                #if DISTRHO_PLUGIN_HAS_UI
                 if (fVstUI != nullptr)
@@ -829,7 +833,11 @@ public:
                         if (fPlugin.getParameterSymbol(i) != key)
                             continue;
 
-                        if (fPlugin.getParameterHints(i) & kParameterIsInteger)
+                        if (stateIsEverything) // the state has set it already: only the window hears of it
+                        {
+                            fvalue = fPlugin.getParameterValue(i);
+                        }
+                        else if (fPlugin.getParameterHints(i) & kParameterIsInteger)
                         {
                             fvalue = std::atoi(value);
                         }
@@ -839,7 +847,8 @@ public:
                             fvalue = std::atof(value);
                         }
 
-                        fPlugin.setParameterValue(i, fvalue);
+                        if (! stateIsEverything)
+                            fPlugin.setParameterValue(i, fvalue);
                        #if DISTRHO_PLUGIN_HAS_UI
                         if (fVstUI != nullptr)
                             setParameterValueFromPlugin(i, fvalue);

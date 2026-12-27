@@ -17,6 +17,7 @@ enum {
     ENG_ANALOG, ENG_TRIO, ENG_FM6, ENG_FM4, ENG_PHASE, ENG_WAVE, ENG_CHIP, ENG_MACRO,
     ENG_WHEEL, ENG_VOICE, ENG_PHYS, ENG_GRAIN, ENG_NOISE, ENG_LXR_TONE, ENG_LXR_METAL, ENG_BAZZ,
     ENG_DRONE, ENG_TEXTURE, ENG_FX,   /* 0.2.0 */
+    ENG_PRO_VCO, ENG_PRO_NOISE, ENG_PRO_WAVES, ENG_PRO_VPM,   /* VADER 0.11.0: PrLogueXXL's oscillators */
     NUM_ENGINES
 };
 #define NUM_ENGINES_V1 16        /* 0.1.0's voices */
@@ -90,12 +91,18 @@ typedef struct {
     float glitchNote; float noiseLp; float env;
 } FxSt;
 
+typedef struct { float ph1, ph2, tri1, tri2, drift, driftT; uint32_t rnd; } ProVcoSt;
+typedef struct { uint32_t rnd; float ic1, ic2, ph, hold; } ProNoiseSt;
+typedef struct { uint32_t rnd; float phm, phc, fbz, env, att, slow; } ProVpmSt;
+typedef struct { double room[40]; uint8_t wa, wb; } ProWavesSt;   /* KORG's Waves lives in room (pro_waves.cc) */
+
 typedef struct {
     uint8_t type;                /* ENG_* */
     uint8_t fresh;               /* reset: the next block starts the engine from rest */
     union {
         AnalogSt an; TrioSt tr; FmSt fm; PdSt pd; ChipSt ch; WheelSt wh; VoiceSt vo; GrainSt gr; NoiseSt no;
         LxrToneSt lt; LxrMetalSt lm; BazzSt bz; DroneSt dr; TextureSt tx; FxSt fx;
+        ProVcoSt pv; ProNoiseSt pn; ProWavesSt pw; ProVpmSt pm;
     } u;
     void *mi;                    /* the Mutable engines' state (mi_bridge.cc), allocated once per engine slot */
 } Eng;

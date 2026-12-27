@@ -6,10 +6,17 @@
 
 /* PLUG: a desktop VADER plugged into this one (path /mirror of the same port). The desktop shows this instance's screen and
  * controls, and what it changes goes back here. The engine (engine.c) and the server's thread meet in these small queues. */
-#define MIR_PROTO 1
+#define MIR_PROTO 2
 #define MIR_RING 2048              /* parameter changes waiting to be sent (a client that falls further behind is sent the whole state) */
 #define MIR_INBOX 256              /* messages from the desktops waiting for the engine */
 #define MIR_STATE_MAX (128 * 1024) /* the whole state as text */
+/* 0.11.1: texts for the desktop: the lists' rows (6 lists of 10), then each corner's sample (name; as shown), the loaded file, the slot */
+#define MIR_TXT_SMP 60
+#define MIR_TXT_SMPV 64
+#define MIR_TXT_FILE 68
+#define MIR_TXT_FILEV 69
+#define MIR_TXT_SLOT 70
+#define MIR_NTXT 71
 typedef struct { unsigned char origin; uint16_t idx; float val; } mir_ent_t;       /* origin: the client that sent it, 0xff: this instance */
 typedef struct { unsigned char type, client; uint16_t idx; float val; } mir_msg_t; /* type 1: set, 2: fire, 3: send the whole state again */
 
@@ -40,6 +47,8 @@ typedef struct {
     char mir_rd[96];           /* the readout line, for the desktop's top line */
     float mir_rd_line;
     unsigned mir_rd_ver;
+    char *mir_txt[MIR_NTXT];   /* each text and how often it changed */
+    unsigned mir_txt_ver[MIR_NTXT], mir_txt_any;
 } web_t;
 
 void web_start(web_t *w, overlay_t *ovl, const char *shapes_dir);
@@ -56,3 +65,4 @@ int web_mirror_want_full(web_t *w);                                    /* 1 (onc
 void web_mirror_push(web_t *w, const mir_ent_t *e, int n);             /* parameter changes to send */
 void web_mirror_state(web_t *w, const char *txt, int len);             /* the whole state, taken now (after the pushes of this block) */
 void web_mirror_text(web_t *w, const char *readout, float line);       /* the readout line and its glow (0..1) */
+void web_mirror_txt(web_t *w, int slot, const char *t);                /* one of the texts above, when it changed */

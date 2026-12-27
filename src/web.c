@@ -14,13 +14,19 @@
  *                    0x31 state   the state text (engine "state"), the deltas after it apply on top
  *                    0x32 deltas  count u16, then count x (idx u16, value f32); idx is the engine's parameter index
  *                    0x02 shape   as for the phone page
- *                    0x21 view    as the phone page's 0x01, then the IMAGE meters (4 f32) and the page counter (f32)
+ *                    0x21 view    as the phone page's 0x01, then the IMAGE meters (4 f32), the page counter (f32) and the page shown (f32, -1: not known)
+ *                    0x34 text    slot u8 and its text (web.h MIR_TXT_..): the lists' rows and the files, as this device has them
  *                    0x33 readout the top line's glow (f32) and its text (the control last touched on the Force)
  *   to the Force     0x40 hello   proto u32, parameter count u32, schema u32
  *                    0x41 set     idx u16, value f32
  *                    0x42 fire    idx u16 (a button)
  *                    0x43 again   send the whole state again */
+#ifndef _GNU_SOURCE
 #define _GNU_SOURCE
+#endif
+#ifdef _WIN32
+#include "webcompat.h"        /* desktop/: the same calls on Windows */
+#else
 #include <arpa/inet.h>
 #include <errno.h>
 #include <fcntl.h>
@@ -36,12 +42,17 @@
 #include <sys/socket.h>
 #include <time.h>
 #include <unistd.h>
+#endif
+#include <strings.h>
 #include "qr.h"
 #include "vader_params.h"
 #include "web.h"
 #include "mirror_schema.h"
 #include "web_assets.h"   /* WEB_INDEX_HTML, WEB_ICON_PNG (tools/gen_web.py) */
 
+#ifndef WEB_REUSE
+#define WEB_REUSE SO_REUSEADDR
+#endif
 #define WEB_PORT 6731
 #define WEB_PORTS 9           /* 6731..6739: the first free one */
 #define MAXC 8
@@ -93,6 +104,7 @@ static void base64(const unsigned char *in, size_t n, char *out) {
 
 /* ------------------------------------------------------------------------------------------------ the address */
 /* the first address of a network interface that is up and not the loopback, wired or wireless */
+#ifndef _WIN32
 static int my_address(char *out, int len) {
     struct ifaddrs *ifs = NULL;
     if (getifaddrs(&ifs)) return 0;
@@ -108,6 +120,7 @@ static int my_address(char *out, int len) {
     freeifaddrs(ifs);
     return found;
 }
+#endif
 
 /* ------------------------------------------------------------------------------------------------ mDNS */
 /* answers "vader.local" (type A) on the multicast group; one answer per query */
@@ -212,6 +225,7 @@ typedef struct {
     int inlen;
     unsigned shape_seen;
     int mirror, id, hello_ok;     /* PLUG: a desktop VADER; its slot number; it said hello with the same parameters */
+    unsigned txt_seen[MIR_NTXT];
     unsigned cursor, state_seen, rd_seen;  /* PLUG: the next ring entry to send; the state and readout versions it has */
     time_t since;
     /* an upload in progress (POST /upload): the file being written, what is still to come */
@@ -297,6 +311,9 @@ static int handle_http(web_t *w, client_t *c) {
     if (sscanf(c->in, "%7s %255s", method, path) != 2) return 0;
     *line_end = '\r';
     char *key = strcasestr(c->in, "Sec-WebSocket-Key:");
+#ifdef VADER_DESKTOP
+    if (!strcmp(path, "/mirror")) { http_reply(c->fd, "404 Not Found", "text/plain", "no", 2, 0); return 0; }   /* a desktop is plugged into a device, not into a desktop */
+#endif
     if ((!strcmp(path, "/ws") || !strcmp(path, "/mirror")) && key) {
         key += 18;
         while (*key == ' ') key++;
@@ -389,6 +406,7 @@ static int mirror_msg(web_t *w, client_t *c, const unsigned char *m, int n) {
     if (m[0] == 0x41 && n >= 7) { q.type = 1; memcpy(&q.idx, m + 1, 2); memcpy(&q.val, m + 3, 4); }
     else if (m[0] == 0x42 && n >= 3) { q.type = 2; memcpy(&q.idx, m + 1, 2); }
     else if (m[0] == 0x43) { q.type = 3; }
+    else if (m[0] == 0x44 && n >= 2) { q.type = 4; q.idx = m[1]; }   /* 0.11.2: a page opened on the desktop */
     else return 0;
     pthread_mutex_lock(&w->lock);
     if (w->in_head - w->in_tail < MIR_INBOX) w->inbox[w->in_head++ % MIR_INBOX] = q;
@@ -435,12 +453,12 @@ static void *web_thread(void *arg) {
     int ls = socket(AF_INET, SOCK_STREAM | SOCK_NONBLOCK, 0);
     if (ls < 0) { pthread_mutex_lock(&w->lock); snprintf(w->status, sizeof w->status, "NO SOCKET"); w->url_ver++; pthread_mutex_unlock(&w->lock); return NULL; }
     int one = 1;
-    setsockopt(ls, SOL_SOCKET, SO_REUSEADDR, &one, sizeof one);
+    setsockopt(ls, SOL_SOCKET, WEB_REUSE, &one, sizeof one);
     int bound = 0;
     for (int k = 0; k < WEB_PORTS && !bound; k++) {   /* 6731, or the next free port when another program has it */
         struct sockaddr_in a = {.sin_family = AF_INET, .sin_port = htons((uint16_t)(WEB_PORT + k)), .sin_addr.s_addr = htonl(INADDR_ANY)};
         if (!bind(ls, (struct sockaddr *)&a, sizeof a) && !listen(ls, 8)) { bound = 1; w->port = WEB_PORT + k; }
-        else { close(ls); ls = socket(AF_INET, SOCK_STREAM | SOCK_NONBLOCK, 0); if (ls < 0) break; setsockopt(ls, SOL_SOCKET, SO_REUSEADDR, &one, sizeof one); }
+        else { close(ls); ls = socket(AF_INET, SOCK_STREAM | SOCK_NONBLOCK, 0); if (ls < 0) break; setsockopt(ls, SOL_SOCKET, WEB_REUSE, &one, sizeof one); }
     }
     if (!bound) {
         pthread_mutex_lock(&w->lock);
@@ -450,8 +468,12 @@ static void *web_thread(void *arg) {
         if (ls >= 0) close(ls);
         return NULL;
     }
+#ifdef VADER_DESKTOP   /* the name vader.local and the answer to "VADER PLUG?" are the device's */
+    int ms = -1, ds = -1;
+#else
     int ms = mdns_open();
     int ds = disco_open(w->port);
+#endif
     client_t cl[MAXC];
     memset(cl, 0, sizeof cl);
     for (int i = 0; i < MAXC; i++) cl[i].fd = -1;
@@ -460,9 +482,10 @@ static void *web_thread(void *arg) {
     struct timespec next;
     clock_gettime(CLOCK_MONOTONIC, &next);
     unsigned char msg[8192];
+    ovl_shape_t *shp = calloc(1, sizeof *shp);
     unsigned char *stbuf = malloc(MIR_STATE_MAX + 8);   /* a copy of the state to send without holding the lock */
     unsigned frame_no = 0;
-    if (!stbuf) { close(ls); return NULL; }
+    if (!stbuf || !shp) { free(stbuf); free(shp); close(ls); return NULL; }
     while (!w->stop) {
         /* the address, looked up every 5 s (a network may come or go) */
         time_t now = time(NULL);
@@ -608,6 +631,22 @@ static void *web_thread(void *arg) {
             pthread_mutex_unlock(&w->lock);
             if (ws_send(c->fd, msg, (size_t)(p - msg), 0)) client_drop(w, c);
         }
+        /* PLUG: the texts that changed */
+        for (int i = 0; i < MAXC; i++) {
+            client_t *c = &cl[i];
+            if (c->fd < 0 || !c->mirror || !c->hello_ok) continue;
+            for (int k = 0; k < MIR_NTXT; k++) {
+                pthread_mutex_lock(&w->lock);
+                if (c->txt_seen[k] == w->mir_txt_ver[k]) { pthread_mutex_unlock(&w->lock); continue; }
+                c->txt_seen[k] = w->mir_txt_ver[k];
+                msg[0] = 0x34; msg[1] = (unsigned char)k;
+                size_t tl = w->mir_txt[k] ? strlen(w->mir_txt[k]) : 0;
+                if (tl > 700) tl = 700;
+                if (tl) memcpy(msg + 2, w->mir_txt[k], tl);
+                pthread_mutex_unlock(&w->lock);
+                if (ws_send(c->fd, msg, tl + 2, 0)) { client_drop(w, c); break; }
+            }
+        }
         /* a frame to every watcher, FPS times a second; the shape first when it changed. A plugged desktop gets every frame
          * (60 a second) with the extras the desktop's screen draws; the phone page every second one (30), as before. */
         clock_gettime(CLOCK_MONOTONIC, &nowts);
@@ -627,16 +666,15 @@ static void *web_thread(void *arg) {
                     if (c->fd < 0 || !c->ws) continue;
                     if (c->mirror ? !c->hello_ok : (frame_no & 1)) continue;
                     if (c->shape_seen != sv) {
-                        static ovl_shape_t sh;   /* the thread's own */
-                        overlay_read_shape(w->ovl, &sh);
+                        overlay_read_shape(w->ovl, shp);
                         unsigned char *p = msg;
                         *p++ = 2;
-                        *p++ = (unsigned char)sh.is3d;
-                        *p++ = (unsigned char)sh.shape_user;
-                        *p++ = (unsigned char)sh.has_img;
+                        *p++ = (unsigned char)shp->is3d;
+                        *p++ = (unsigned char)shp->shape_user;
+                        *p++ = (unsigned char)shp->has_img;
                         put_u32(&p, OVL_PATHN);
-                        for (int k = 0; k < OVL_PATHN; k++) { put_f(&p, sh.px[k]); put_f(&p, sh.py[k]); put_f(&p, sh.pz[k]); }
-                        if (sh.has_img) for (int k = 0; k < OVL_IMG_N * OVL_IMG_N; k++) *p++ = (unsigned char)(sh.img[k] * 255);
+                        for (int k = 0; k < OVL_PATHN; k++) { put_f(&p, shp->px[k]); put_f(&p, shp->py[k]); put_f(&p, shp->pz[k]); }
+                        if (shp->has_img) for (int k = 0; k < OVL_IMG_N * OVL_IMG_N; k++) *p++ = (unsigned char)(shp->img[k] * 255);
                         if (ws_send(c->fd, msg, (size_t)(p - msg), 0)) { client_drop(w, c); continue; }
                         c->shape_seen = sv;
                     }
@@ -650,7 +688,7 @@ static void *web_thread(void *arg) {
                     put_f(&p, (float)v.use_pos); put_f(&p, v.fx); put_f(&p, v.fy); put_f(&p, v.ox); put_f(&p, v.oy);
                     put_f(&p, (float)v.nballs); for (int k = 0; k < 16; k++) { put_f(&p, v.bx[k]); put_f(&p, v.by[k]); }
                     put_f(&p, v.ps); put_f(&p, v.pe); put_f(&p, v.style);
-                    if (c->mirror) { for (int k = 0; k < 4; k++) put_f(&p, v.im[k]); put_f(&p, (float)v.pgctr); }
+                    if (c->mirror) { for (int k = 0; k < 4; k++) put_f(&p, v.im[k]); put_f(&p, (float)v.pgctr); put_f(&p, (float)v.page); }
                     if (ws_send(c->fd, msg, (size_t)(p - msg), 0)) client_drop(w, c);
                 }
             }
@@ -658,6 +696,7 @@ static void *web_thread(void *arg) {
     }
     for (int i = 0; i < MAXC; i++) client_drop(w, &cl[i]);
     free(stbuf);
+    free(shp);
     if (ds >= 0) close(ds);
     if (ms >= 0) close(ms);
     close(ls);
@@ -684,6 +723,7 @@ void web_stop(web_t *w) {
     pthread_mutex_destroy(&w->lock);
     free(w->mir_state);
     w->mir_state = NULL;
+    for (int k = 0; k < MIR_NTXT; k++) { free(w->mir_txt[k]); w->mir_txt[k] = NULL; }
 }
 
 unsigned web_version(web_t *w) {
@@ -749,4 +789,15 @@ void web_mirror_text(web_t *w, const char *readout, float line) {
     w->mir_rd_line = line;
     w->mir_rd_ver++;
     pthread_mutex_unlock(&w->lock);
+}
+
+void web_mirror_txt(web_t *w, int slot, const char *t) {   /* the engine is the only one that writes them */
+    if (slot < 0 || slot >= MIR_NTXT || (w->mir_txt[slot] && !strcmp(w->mir_txt[slot], t))) return;
+    char *n = strdup(t);
+    pthread_mutex_lock(&w->lock);
+    char *old = w->mir_txt[slot];
+    w->mir_txt[slot] = n;
+    w->mir_txt_ver[slot]++;
+    pthread_mutex_unlock(&w->lock);
+    free(old);
 }

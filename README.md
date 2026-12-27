@@ -22,8 +22,8 @@ Then I wanted to go further than the hardware: **load any image, vector drawing 
 oscillators.** The shape becomes the orbiter's path, and it can also be played as sound itself, the way vector graphics
 are drawn with audio on an oscilloscope.
 
-The look: every knob is a **line**, a thin track with a thicker glowing blue line on top that grows with the value. No
-panel boxes, so my own background picture shows through. There is a strip across the top of every page, like on my
+The look (new in 0.11.0): one moulded near-black slab. Every slider is a soft cavity with the blue light **under** its slot,
+and the handles and buttons are the same material as the panel. There is a strip across the top of every page, like on my
 BAZZLINE panels, showing the name and value of the last control touched. All the text is big, and so are the dropdowns.
 
 VADER is its own engine, written for the Force's CPU. It is not a port and contains no Beetlecrab code, firmware or
@@ -59,16 +59,17 @@ artwork; it is not affiliated with Beetlecrab Audio.
 - **Arpeggiator** with six directions, six rates synced to MPC, 1 to 4 octaves, latch, and a 16-step pattern
   (ON, ACCENT, TIE, OFF).
 - **Effects**: drive, chorus, ping-pong delay (synced, or free with TAP), reverb.
-- **22 presets** in MPC's PRESET menu, from INIT ORBIT to the sample presets, and **999 slots for your own** (MY PRESETS).
+- **133 presets**: VADER's own 22, from INIT ORBIT to the sample presets, and 111 by SunsKiefer (basses, dubs, electric pianos,
+  percussion, voices, effects). And **999 slots for your own** (MY PRESETS).
 - **The IMAGE page**: a picture plays the sound. Four MODs read the picture under the orbiter (BRIGHT, HUE, COLOUR, DEPTH as a
   landscape) or the outline (TURN, HEADING) and move CUTOFF, RESO, OCTAVE, PITCH,
   GEN 1, GEN 2, BLEND or LEVEL.
 - **MODE**: 27 simulations the orbiter can follow instead of a shape (BOIDS, LORENZ, GRAVITY WELLS, THUNDER, ...), each with its own eight live-named knobs and three layers.
 - **35 maths shapes**: spirograph, harmonograph, Fourier drawing of any shape, mandala, times table, toy gears, Hilbert, Koch and more, each with four shape knobs.
-- **VOICES**: each corner can play VADER's own generators or one of 14 ZYNTH voices (analog, trio, wave, chip, macro, wheel, voice, noise, tone, metal, bazz, drone, texture, fx).
-- **SAMPLES and WINDOW**: a WAV per corner picked from a scrolling dropdown (54 examples included), one-shot, looped over 1 to 4 bars or OFF, rooted on C2, with START, END and LENGTH.
+- **VOICES**: each corner can play VADER's own generators or one of 14 ZYNTH voices (analog, trio, wave, chip, macro, wheel, voice, noise, tone, metal, bazz, drone, texture, fx), or one of 4 PRO voices from my PrLogueXXL (0.11.0): two oscillators with cross modulation, noise, morphing wavetables and phase modulation in 16 types.
+- **SAMPLES**: a WAV per corner picked from a scrolling dropdown (54 examples included), one-shot, looped over 1 to 4 bars or OFF, rooted on C2, with START, END and LENGTH on the VOICES page.
 - **PLAY and TRAVEL**: self play, drone chords, poly/dual/mono, randomize with undo, voice limit and CPU readout; speed LFO, stops at corners, path start/end, stretch, skew, morph, warp pad, sound balls, kaleidoscope, suborbit shapes (including MOBIUS).
-- **Twelve pages**: MAIN, CORNERS, ORBIT, IMAGE, ARP, FX, MODE, VOICES, PLAY, TRAVEL, SAMPLES, WINDOW. Q-Links are mapped on every page.
+- **Eleven pages**: MAIN, CORNERS, ORBIT, IMAGE, ARP, FX, MODE, VOICES, PLAY, TRAVEL, SAMPLES. Q-Links are mapped on every page.
 
 ## The screen: on your phone
 
@@ -100,7 +101,17 @@ logo), with bigger controls around it; the envelope line stays, drawn by MPC fro
 
 ## Install
 
-Each release has three zips for MPC OS. Use the one that fits your machine:
+| Your device | Its MPC OS | Download |
+|---|---|---|
+| Akai Force, MPC X, Live, Live II, One, Key 61, Key 37 (Gen 1), modded | any 3.x, 3.9.1 included | `VADER-<version>-mpc-armv7.zip` |
+| MPC Live III, XL, One G2, Key G2 (Gen 2), modded | any 3.x | `VADER-<version>-mpc-aarch64.zip` |
+| Any of them, not modded | 3.10.1 or later only | `VADER-<version>-mpc-sdk.zip` |
+| Windows, 64-bit DAW | | `VADER-<version>-desktop-windows-x86_64.zip` |
+| Windows, 32-bit DAW | | `VADER-<version>-desktop-windows-i686.zip` |
+| Linux | | `VADER-<version>-desktop-linux-x86_64.zip` |
+
+Take one file; it is the same VADER in all of them. The MPC files are in the `v<version>` release, the computer files in
+the `desktop-<version>` release.
 
 **MPC OS 3.10.1 or later, any MPC or Force, no mod needed** (`VADER-<version>-mpc-sdk.zip`, since 0.10.0):
 
@@ -149,18 +160,26 @@ like. Press **ALT** for the second function of each knob.
 ## Build
 
 ```
-pip install ziglang pillow numpy
+pip install ziglang pillow numpy cairocffi opencv-python-headless
 ./build.sh                 # -> build/package/L'Cronx - VST - VADER/
 test/run_tests.sh          # the engine and the VST2 wrapper, under valgrind (NOVG=1 to skip it)
 test/arm_sim.sh            # the engine test as ARM code under qemu (needs qemu-user)
 ```
 
 The parameters live in one place, `tools/gen_params.py`. The pages are in `tools/vader_skin.py`, and
+the look is in `tools/vader_look.py`, and
 `tools/preview.py` draws them with the engine really playing (the pictures above). The engine is in `src/`.
 
 ## Status
 
-**0.10.7 has not been tried on a device yet.** 0.10.7 makes a picture (PNG/JPG) feed the IMAGE page only (the shape stays), fixes BRIGHT (it read green as black), smooths the picture map and lifts the 4 MB file limit to 96 MB / 24 megapixels, checked offline with the plugin's own loader on 12 pictures; 0.10.6 adds a Shapes folder to the desktop zip (inside the VST3 and beside the VST2); 0.10.5 fixes the desktop plugin, where the per-corner envelope did not follow CORNER SELECT; 0.10.4 makes the envelope per corner (CORNER SELECT A–D: that corner's ADSR; ALL: every corner together); 0.10.3 gives each corner a sample dropdown with a scrollbar and makes the desktop window pure black; 0.10.2 made each corner's sample MODE the switch (OFF: the voice only; a sample mode: the sample only). 0.10.0 added the 64-bit build for the newer MPCs and the zip in Akai's plugin
+**0.11.4 was tried by the author on an Akai Force (MPC OS 3.9.1) and in a DAW on Windows, 2026-12-27.** It is 0.11.0 (the new look, 111 more presets, four PRO voices, the sample controls
+on the VOICES page) with what was wrong in it put right: presets and projects bring back their own shape, picture and samples by name,
+loading presses no buttons, a preset change cuts the old sound at once, the wheel moves one preset at a time, FILE opens
+folders, the desktop follows the device's pages and shares its screen (see [CHANGELOG.md](CHANGELOG.md)). Offline it passes the engine, names,
+preset, voice, server and PLUG tests as 32-bit and 64-bit ARM code under qemu. 0.10.7 was tried on an Akai Force (MPC OS 3.9.1)
+and an MPC Live III (3.10.1).
+
+Before it: 0.10.7 makes a picture (PNG/JPG) feed the IMAGE page only (the shape stays), fixes BRIGHT (it read green as black), smooths the picture map and lifts the 4 MB file limit to 96 MB / 24 megapixels, checked offline with the plugin's own loader on 12 pictures; 0.10.6 adds a Shapes folder to the desktop zip (inside the VST3 and beside the VST2); 0.10.5 fixes the desktop plugin, where the per-corner envelope did not follow CORNER SELECT; 0.10.4 makes the envelope per corner (CORNER SELECT A–D: that corner's ADSR; ALL: every corner together); 0.10.3 gives each corner a sample dropdown with a scrollbar and makes the desktop window pure black; 0.10.2 made each corner's sample MODE the switch (OFF: the voice only; a sample mode: the sample only). 0.10.0 added the 64-bit build for the newer MPCs and the zip in Akai's plugin
 format (MPC OS 3.10.1); the sound and the pages are 0.9.2's. 0.9.1 was tried on the Force and on a real Windows PC.
 Offline (2026-11-13) it passes the engine test (every preset, shape, mode, voice, blend mode and filter) as x86, 32-bit
 ARM and 64-bit ARM code, the VST2 host test, the modes and shapes test, the companion screen's server test and the PLUG
@@ -180,6 +199,7 @@ That license covers only L'Cronx's own code. The code below was written by other
 * **Braids, Plaits and stmlib** ([third_party/mutable](third_party/mutable)) by Emilie Gillet (Mutable Instruments): MIT.
 * **FM6 algorithm table** from music-synthesizer-for-android (`fm_core.cc`, copyright 2012 Google Inc.): Apache License 2.0.
 * **mpc-vst-plugins** ([third_party/mpc-vst-plugins](third_party/mpc-vst-plugins)), the Force plugin framework: MIT.
+* **KORG logue SDK** ([third_party/logue-sdk](third_party/logue-sdk)), copyright 2018 KORG INC.: BSD 3-Clause. PRO WAVES is its "waves" oscillator with KORG's wavetables, changed so that every corner has its own.
 * **stb_image** ([third_party/stb](third_party/stb)): public domain / MIT.
-* **Chakra Petch** font (`art/fonts`): SIL Open Font License 1.1.
+* **Outfit** font (`art/fonts`): SIL Open Font License 1.1.
 * **DPF** ([third_party/DPF](third_party/DPF)) and what it carries, for the desktop plugins: ISC and others; see [desktop/THIRD_PARTY.md](desktop/THIRD_PARTY.md).

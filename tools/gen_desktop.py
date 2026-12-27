@@ -6,7 +6,9 @@
 It reads the same two sources the Force build uses, so the two never drift apart:
   tools/gen_params.py   every parameter (key, range, options)  ->  desktop/gen/vader_gen.h  (the host's parameter list)
   tools/vader_skin.py   where every control sits on the six pages (1280 x 628 space)  ->  the same header (the window)
-and embeds what the window and the first run need:  art/fonts/*.ttf, shapes/*  ->  desktop/gen/vader_res.cpp.
+and embeds what the window and the first run need:  the font, shapes/*  ->  desktop/gen/vader_res.cpp;  each page's picture
+without its words (tools/vader_look.py, twice the page's size: the window writes the words itself, sharp at any size)  ->
+build/desktop-gen/*.jpg.
 
 What the host sees: the global settings first (PRESET, TIMBRE, CORNER ... so a host that restores parameters in order
 selects the timbre before it writes that timbre's sound), then the sound, then the five momentary buttons. The main
@@ -22,13 +24,15 @@ ROOT = os.path.dirname(HERE)
 sys.path.insert(0, HERE)
 import gen_params as G  # noqa: E402
 import vader_skin as V  # noqa: E402
+import vader_look as LK  # noqa: E402
 
 OUT = os.path.join(ROOT, "desktop", "gen")
+PICS = os.path.join(ROOT, "build", "desktop-gen")
 TAB_H = 40                      # the tab row above the 1280 x 628 pages
 CANVAS_W, CANVAS_H = V.W, V.H + TAB_H
 K = dict(HLINE=0, TOGGLE=1, BUTTON=2, RADIO=3, POPUP=4, FIELD=5, FADER=6, TITLE=7, TEXT=8, METER=9, ENVWIN=10,
-         SCREEN=11, READOUT=12, PRESETS=13, LIVETEXT=14, PICKLIST=15)
-SKIP_KEYS = {"web_url", "qr_show"}           # the phone's address and the logo/QR switch: nothing to show on a desktop
+         SCREEN=11, READOUT=12, PRESETS=13, LIVETEXT=14, PICKLIST=15, URL=16)
+SKIP_KEYS = {"qr_show"}                      # the logo/QR switch: nothing to show on a desktop
 HIDDEN_KEYS = {"qr_show", "motion"}          # not host parameters (motion stays on)
 
 
@@ -97,7 +101,7 @@ def main():
     L.append("enum { %s };" % ", ".join("VGK_%s = %d" % (k, v) for k, v in K.items()))
     L.append("typedef struct {\n    uint8_t kind, big, vertical, cols, size, nlab;\n    int16_t par, front, aux, x, y, w, h, ow, oh, lx, ly, wpar, wopt;\n"
              "    const char *label;\n    const char *const *labels;\n    const uint8_t *order;\n    uint32_t colour;\n} VgCtl;")
-    uid = [0]
+    page = [""]
 
     def ctl(c, dy):
         k = c["kind"]
@@ -108,7 +112,7 @@ def main():
             return dict(kind=K["LIVETEXT"], big=0, vertical=0, cols=0, size=22, nlab=0, par=-1, front=0, aux=200 if key == "cpu" else int(key[2:]) + (100 if key.startswith("cn") else 0),
                         x=c["x"], y=c["y"] + dy, w=c["w"], h=28, ow=0, oh=0, lx=0, ly=0, wpar=-1, wopt=0, label="",
                         labels=None, order=None, colour=0xFFFFFF)
-        if key in SKIP_KEYS or c.get("text") == "COMPANION SCREEN":
+        if key in SKIP_KEYS:
             return None
         e = dict(kind=K[k.upper()] if k.upper() in K else None, big=int(bool(c.get("big"))), vertical=0, cols=0,
                  size=0, nlab=0, par=-1, front=0, aux=0, x=c.get("x", 0), y=c.get("y", 0) + dy, w=c.get("w") or 0, h=c.get("h") or 0,
@@ -131,13 +135,23 @@ def main():
             return e
         if k == "text":
             e["label"] = c["text"]
-            e["size"] = c.get("size", 18)
+            sz = c.get("size", 18)
+            if c["text"].isdigit() and page[0] == "ARP":   # a step's number, over the middle of its column
+                e["x"], e["y"], e["size"], e["big"] = c["x"] + 9, c["y"] + 11 + dy, 20, 1
+            else:
+                e["y"], e["size"] = round(c["y"] + sz * .62) + dy, 18 if c["text"] == "OCTAVE WALK" else sz + 1 if sz < 22 else 22
             col = c.get("colour", V.INK_DIM)
             e["colour"] = (col[0] << 16) | (col[1] << 8) | col[2]
             return e
         if k == "title":
             e["label"] = c["text"]
             return e
+        if key == "web_url":   # 0.11.1: the address of the screen page (this computer's, or the Force's while plugged)
+            e["kind"] = K["URL"]
+            return e
+        if key == "preset":    # the window has its own list of presets, in sheets
+            e["kind"] = K["FIELD"]
+            k = "field"
         # controls on a parameter
         if key and key.startswith("f_"):
             e["front"] = [f for f, _ in G.FRONT].index(key[2:]) + 1
@@ -154,7 +168,8 @@ def main():
         else:
             e["label"] = lab or byname[key]["name"]
         if k == "picklist":   # 0.10.3: the dropdown of files; aux = the corner, lx/ly = where the list drops
-            e["aux"] = "abcd".index(key[-1])
+            e["aux"] = 4 if key == "file" else "abcd".index(key[-1])
+            e["ow"] = c.get("lw") or c["w"]
             la = c.get("list_at") or (c["x"], c["y"] + c["h"] + 4)
             e["lx"], e["ly"] = la[0], la[1] + dy
         if k == "radio":
@@ -181,6 +196,7 @@ def main():
 
     def emit_page(name, comps):
         out = []
+        page[0] = name
         for c in comps:
             e = ctl(c, TAB_H)
             if e is not None:
@@ -202,12 +218,22 @@ def main():
         L.append("#define VG_%s_N %d" % (name, len(out)))
         return len(out)
 
+    pics = []
+
+    def picture(name, comps):
+        """the page's picture for the window: its own top strip has the PLUG button, a shorter line and no words"""
+        head = [{"kind": "readout"}, {"kind": "button", "key": None, "label": "PLUG", "x": 560, "y": 6, "w": 104, "h": 44, "when": None}] + [dict(c, kind="field") if c.get("key") == "preset" else c for c in V.stripe()[1:]]
+        os.makedirs(PICS, exist_ok=True)
+        V.draw_page(name, comps, head, byname, words=False).save(os.path.join(PICS, "page_%s.jpg" % name.lower()), quality=90, subsampling=0)
+        pics.append("page_%s.jpg" % name.lower())
+
     names = []
     for tab, fn in zip(V.TABS, V.PAGES):
         comps, _q = fn()
         if tab == "MAIN":   # the companion screen's QR code makes room for the live screen
             comps = list(comps) + [{"kind": "screen", "x": 436, "y": 118, "w": 408, "h": 274}]
         emit_page(tab, comps)
+        picture(tab, [c for c in comps if c["kind"] != "screen"])
         names.append(tab)
     # a page for the screen alone, big, with the orbit's controls beside it
     R = 872
@@ -223,6 +249,7 @@ def main():
           V.hl("f_reso", R, 540, 192, "RESO"),
           V.tog("arp_on", R + 200, 546, 192, "ARP", h=44)]
     emit_page("SCREENPG", sc)
+    picture("SCREEN", [dict(c, y=c["y"]) for c in sc])
     names.append("SCREEN")
     L.append("#define VG_NPAGES %d" % len(names))
     L.append("static const char *const VG_PAGE_NAME[VG_NPAGES] = {%s};" % ", ".join(cstr(n) for n in names))
@@ -239,19 +266,50 @@ def main():
     emit_page("STRIPE", stripe)
     # which engine keys the window reads for text (dynamic display)
     L.append("static const int16_t VG_TEXT_PARS[] = {%s};" % ", ".join(
-        str(exp_index[k]) for k in ("file", "user_slot", "preset", "shape", "smp_a", "smp_b", "smp_c", "smp_d")))
-    L.append("#define VG_NTEXT 8")
+        str(exp_index[k]) for k in ("file", "user_slot", "preset", "shape", "smp_a", "smp_b", "smp_c", "smp_d")
+        + tuple("%s_v%d" % (c, i) for c in "abcd" for i in (1, 2, 3, 4))))   # 0.11.0: a PRO voice's TYPE and WAVE by name
+    L.append("#define VG_NTEXT 24")
+    L.append("#define VG_NPRESET %d" % (int(byname["preset"]["max"]) + 1))
     L.append("#define VG_PICK_ROWS %d" % G.PICK_ROWS)
-    L.append("static const int16_t VG_PICK_SCROLL[4] = {%s};" % ", ".join(str(exp_index["smp_scroll_" + c]) for c in "abcd"))
-    L.append("static const int16_t VG_PICK_UP[4] = {%s};" % ", ".join(str(exp_index["smp_up_" + c]) for c in "abcd"))
-    L.append("static const int16_t VG_PICK_DN[4] = {%s};" % ", ".join(str(exp_index["smp_dn_" + c]) for c in "abcd"))
-    L.append("static const int16_t VG_PICK_PICK[4][%d] = {%s};" % (G.PICK_ROWS, ", ".join("{" + ", ".join(str(exp_index["smp_pick_%s%d" % (c, i)]) for i in range(G.PICK_ROWS)) + "}" for c in "abcd")))
+    # the lists of files: the four corners' samples, then the shapes and pictures
+    pk = [("smp_scroll_" + c, "smp_up_" + c, "smp_dn_" + c, "smp_pick_" + c + "%d") for c in "abcd"] + [("file_scroll", "file_up", "file_dn", "file_pick_%d")]
+    L.append("#define VG_NPICK %d" % len(pk))
+    for j, n in enumerate(("SCROLL", "UP", "DN")):
+        L.append("static const int16_t VG_PICK_%s[VG_NPICK] = {%s};" % (n, ", ".join(str(exp_index[p[j]]) for p in pk)))
+    L.append("static const int16_t VG_PICK_PICK[VG_NPICK][%d] = {%s};" % (G.PICK_ROWS, ", ".join(
+        "{" + ", ".join(str(exp_index[p[3] % i]) for i in range(G.PICK_ROWS)) + "}" for p in pk)))
     os.makedirs(OUT, exist_ok=True)
     open(os.path.join(OUT, "vader_gen.h"), "w").write("\n".join(L) + "\n")
 
-    # ---- embedded resources: the two fonts, the shapes of a first run
-    R_ = ["// GENERATED by tools/gen_desktop.py: do not edit. Fonts (Chakra Petch, SIL OFL) and the example shapes.",
-          '#include "vader_res.h"']
+    # ---- the handles and the caps' light come as pictures too: the same surface as the pages
+    import numpy as np
+    from PIL import Image
+
+    def part(name, w, h, base, more):
+        """what `more` adds to a piece of slab, at twice the size, as a see-through picture"""
+        r = []
+        for k in (0, 1):
+            sh = LK.Sheet(w, h)
+            sh.rr("S", -50, -50, w + 200, h + 200, 0)
+            base(sh)
+            if k:
+                more(sh)
+            r.append(sh.render(base=LK.BASE).astype(np.float32))
+        im = LK.over(r[0], r[1], LK._edge(w * LK.K, h * LK.K, 8, 8))
+        t = sh.mask("T")[..., None]                      # the handle itself is solid: the light runs under it
+        im = im.astype(np.float32)
+        im[..., :3] = im[..., :3] * (1 - t) + r[1] * t
+        im[..., 3:] = np.maximum(im[..., 3:], 255 * t)
+        Image.fromarray(im.round().astype(np.uint8), "RGBA").save(os.path.join(PICS, name))
+        pics.append(name)
+    none = lambda sh: None
+    part("handle.png", 48, 48, none, lambda sh: sh.rr("T", 15.5, 15.5, 17, 17, 8.5))
+    part("handle_small.png", 40, 40, none, lambda sh: sh.rr("T", 13.5, 13.5, 13, 13, 6.5))
+    part("handle_fader.png", 60, 48, none, lambda sh: sh.rr("T", 17, 16, 26, 16, 8))
+
+    # ---- embedded resources: the font, the shapes of a first run, the pictures
+    R_ = ["// GENERATED by tools/gen_desktop.py: do not edit. The font (Outfit, SIL OFL), the example shapes and the pages' pictures.",
+          '#include "vader_res.h"', "#include <string.h>"]
 
     def blob(name, path):
         d = open(path, "rb").read()
@@ -261,13 +319,20 @@ def main():
         R_.append("0};")
         return len(d)
 
-    nb = blob("RES_FONT_BOLD", os.path.join(ROOT, "art", "fonts", "ChakraPetch-Bold.ttf"))
-    ns = blob("RES_FONT_SEMI", os.path.join(ROOT, "art", "fonts", "ChakraPetch-SemiBold.ttf"))
+    nb = blob("RES_FONT", os.path.join(ROOT, "art", "fonts", "Outfit-Regular.ttf"))
     files = sorted(f for f in os.listdir(os.path.join(ROOT, "shapes")) if not f.startswith("."))
     for i, f in enumerate(files):
         blob("RES_SHAPE_%d" % i, os.path.join(ROOT, "shapes", f))
-    R_.append("const unsigned char *vg_font_bold(int *n) { *n = %d; return RES_FONT_BOLD; }" % nb)
-    R_.append("const unsigned char *vg_font_semi(int *n) { *n = %d; return RES_FONT_SEMI; }" % ns)
+    R_.append("const unsigned char *vg_font(int *n) { *n = %d; return RES_FONT; }" % nb)
+    # the pictures go in as they are (.incbin), by the assembler: a list of 6 million numbers would take the compiler minutes
+    R_ += ["#ifdef _WIN32", '#define VG_RO ".section .rdata,\\"dr\\"\\n"', "#else", '#define VG_RO ".section .rodata\\n"', "#endif"]
+    for i, f in enumerate(pics):
+        R_.append('__asm__(VG_RO ".balign 16\\nvg_pic_%d:\\n.incbin \\"" VG_PICS "/%s\\"\\nvg_pic_%d_end:\\n.byte 0\\n.text\\n");' % (i, f, i))
+        R_.append('extern "C" const unsigned char VGP%d[] __asm__("vg_pic_%d"), VGE%d[] __asm__("vg_pic_%d_end");' % (i, i, i, i))
+    R_.append("const unsigned char *vg_pic(const char *name, int *n) {")
+    for i, f in enumerate(pics):
+        R_.append('    if (!strcmp(name, "%s")) { *n = (int)(VGE%d - VGP%d); return VGP%d; }' % (f.rsplit(".", 1)[0], i, i, i))
+    R_.append("    *n = 0;\n    return 0;\n}")
     R_.append("int vg_shape_count(void) { return %d; }" % len(files))
     R_.append("const char *vg_shape_name(int i) {\n    static const char *const N[] = {%s};\n    return N[i];\n}" % ", ".join(cstr(f) for f in files))
     sizes = [os.path.getsize(os.path.join(ROOT, "shapes", f)) for f in files]
@@ -276,9 +341,9 @@ def main():
     open(os.path.join(OUT, "vader_res.cpp"), "w").write("\n".join(R_) + "\n")
     open(os.path.join(OUT, "vader_res.h"), "w").write(
         "// GENERATED by tools/gen_desktop.py\n#pragma once\n"
-        "const unsigned char *vg_font_bold(int *n);\nconst unsigned char *vg_font_semi(int *n);\n"
+        "const unsigned char *vg_font(int *n);\nconst unsigned char *vg_pic(const char *name, int *n);\n"
         "int vg_shape_count(void);\nconst char *vg_shape_name(int i);\nconst unsigned char *vg_shape_data(int i, int *n);\n")
-    print("gen_desktop: %d host parameters, %d pages, %d shapes embedded" % (len(exp), len(names), len(files)))
+    print("gen_desktop: %d host parameters, %d pages, %d shapes, %.1f MB of pictures embedded" % (len(exp), len(names), len(files), sum(os.path.getsize(os.path.join(PICS, f)) for f in pics) / 1e6))
 
 
 if __name__ == "__main__":

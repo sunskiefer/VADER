@@ -35,6 +35,7 @@
 #include <drm/drm.h>
 #include <drm/drm_mode.h>
 #include <drm/drm_fourcc.h>
+#include <linux/input.h>
 #include "overlay.h"
 
 #define OVL_FPS 30
@@ -75,9 +76,9 @@ static int find_card_fds(overlay_t *o, int *fds, int max) {
         int fd = atoi(e->d_name);
         if (fd < 3) continue;
         snprintf(link, sizeof link, "/proc/self/fd/%s", e->d_name);
-        ssize_t n = readlink(link, target, sizeof target - 1);
-        if (n <= 0) continue;
-        target[n] = 0;
+        ssize_t len = readlink(link, target, sizeof target - 1);   /* 0.11.2: its own name: as a second n it hid the count, and no display was ever found */
+        if (len <= 0) continue;
+        target[len] = 0;
         if (strncmp(target, "/dev/dri/card", 13)) continue;
         struct drm_mode_card_res r;
         memset(&r, 0, sizeof r);
@@ -1016,4 +1017,303 @@ void overlay_stop(overlay_t *o) {
     o->stop = 1;
     pthread_join(o->thread, NULL);
     o->started = 0;
+}
+
+/* ------------------------------------------------------------------------------------------------ which page is shown (0.11.1) */
+/* PLUG: while a desktop is plugged in, the desktop turns to the page this device shows. MPC doesn't tell a plugin which page is
+ * up, so each page's picture carries a mark of 4 x 2 pixels in its top-left corner and one of 2 x 2 in its bottom-right one
+ * (tools/vader_skin.py page_mark), and a quiet thread looks for them in MPC's own picture, read-only, a few times a second. The
+ * picture may be turned (the Force's display stands upright). Nothing runs, and nothing is opened, while no desktop is plugged
+ * in; a file named pagefollow.off in the plugin's folder switches it off for good. On a device where the picture can't be read
+ * the page is simply not known, and the desktop stays where it is. */
+#define PG_W 1280
+#define PG_H 628
+static int g_page = -1, g_want, g_page_run, g_ask = -1;   /* g_ask: a page the desktop wants (0.11.2) */
+static char g_page_off[700];
+
+static int turned_rgb(const fbmap_t *m, int rot, int lw, int lh, int u, int v, uint8_t *c) {
+    if (u < 0 || v < 0 || u >= lw || v >= lh) return 0;
+    switch (rot) {
+    case 0: return px_rgb(m, u, v, c);
+    case 1: return px_rgb(m, lh - 1 - v, u, c);
+    case 2: return px_rgb(m, lw - 1 - u, lh - 1 - v, c);
+    default: return px_rgb(m, v, lw - 1 - u, c);
+    }
+}
+static int page_at(const fbmap_t *m, int rot, int lw, int lh, int ox, int oy) {
+    uint8_t c[3];
+    for (int k = 0; k < 4; k++) if (!turned_rgb(m, rot, lw, lh, ox + (k & 1), oy + (k >> 1), c) || !near_(c, MARK_TL[k])) return -1;
+    for (int k = 0; k < 4; k++) if (!turned_rgb(m, rot, lw, lh, ox + PG_W - 2 + (k & 1), oy + PG_H - 2 + (k >> 1), c) || !near_(c, MARK_BR[k])) return -1;
+    int n = 0;
+    for (int k = 0; k < 4; k++) {   /* the page's number, a pixel a bit: dark red 0, dark green 1 */
+        if (!turned_rgb(m, rot, lw, lh, ox + 2 + (k & 1), oy + (k >> 1), c)) return -1;
+        n |= (c[1] > c[0]) << k;
+    }
+    return n;
+}
+/* the page in this picture (-1: none), looking first where it was last */
+static int page_find(const fbmap_t *m, int *rot, int *ox, int *oy) {
+    for (int pass = 0; pass < 2; pass++)
+        for (int q = 0; q < 4; q++) {
+            int lw = q & 1 ? (int)m->h : (int)m->w, lh = q & 1 ? (int)m->w : (int)m->h;
+            if (lw < PG_W || lh < PG_H) continue;
+            if (pass == 0) {
+                if (q != *rot) continue;
+                int p = page_at(m, q, lw, lh, *ox, *oy);
+                if (p >= 0) return p;
+                continue;
+            }
+            for (int y = 0; y + PG_H <= lh; y++)
+                for (int x = 0; x + PG_W <= lw; x++) {
+                    int p = page_at(m, q, lw, lh, x, y);
+                    if (p >= 0) { *rot = q; *ox = x; *oy = y; return p; }
+                }
+        }
+    return -1;
+}
+void overlay_page_fake(int page) { __atomic_store_n(&g_page, page, __ATOMIC_RELEASE); }
+int overlay_page_asked(void) { return __atomic_exchange_n(&g_ask, -1, __ATOMIC_ACQ_REL); }
+int overlay_page_test(uint8_t *xrgb, int w, int h, int pitch) {   /* on a picture of the caller's */
+    fbmap_t m = {.map = xrgb, .pitch = (uint32_t)pitch, .w = (uint32_t)w, .h = (uint32_t)h, .fmt = DRM_FORMAT_XRGB8888};
+    int r = 0, x = 0, y = 0;
+    return page_find(&m, &r, &x, &y);
+}
+/* ---- 0.11.2, PLUG the other way: a page opened on the desktop is opened here. MPC has no call for a plugin to turn its own page, so its
+ * tab is tapped: a touch is written to the touchscreen's own event device, which MPC doesn't keep to itself. Only while VADER's
+ * page is on the display, only on the strip of tabs under it, never while a finger is down, and each tap is checked: the page mark says
+ * which page came. Where the tabs are is read from the picture (their names in the strip); where a tap opened a page, a finger's
+ * too, is remembered. After three requests in a row that didn't get there it stops trying until a finger has opened a page. */
+#define PG_N 11
+#define PG_TAPS 5
+void overlay_page_ask(int page) { if (page >= 0 && page < PG_N) __atomic_store_n(&g_ask, page, __ATOMIC_RELEASE); }
+
+typedef struct { unsigned long sec, usec; uint16_t type, code; int32_t value; } inev_t;   /* the kernel's input_event */
+typedef struct {
+    int fd, x0, x1, y0, y1, like_display;       /* like_display: its axes lie as the display's (the Force's panel) */
+    int slot, rx, ry, down, lifted;             /* the finger: where it is, 1 while down; lifted: it just went up */
+    int known[PG_N], kx[PG_N], ky[PG_N];        /* where a tap opened each page */
+} touch_t;
+static int bit_at(const unsigned char *b, int n) { return b[n >> 3] >> (n & 7) & 1; }
+static void touch_open(touch_t *t) {
+    if (t->fd >= 0) return;
+    for (int i = 0; i < 32; i++) {
+        char p[40];
+        snprintf(p, sizeof p, "/dev/input/event%d", i);
+        int fd = open(p, O_RDWR | O_NONBLOCK | O_CLOEXEC);
+        if (fd < 0) continue;
+        struct input_absinfo ax, ay;
+        unsigned char props[8] = {0};
+        char name[80] = "";
+        if (xioctl(fd, EVIOCGABS(ABS_MT_POSITION_X), &ax) >= 0 && xioctl(fd, EVIOCGABS(ABS_MT_POSITION_Y), &ay) >= 0 && ax.maximum > ax.minimum && ay.maximum > ay.minimum) {
+            xioctl(fd, EVIOCGPROP(sizeof props), props);
+            xioctl(fd, EVIOCGNAME(sizeof name - 1), name);
+            if (bit_at(props, INPUT_PROP_DIRECT) || strstr(name, "ouchscreen")) {
+                t->fd = fd;
+                t->x0 = ax.minimum; t->x1 = ax.maximum; t->y0 = ay.minimum; t->y1 = ay.maximum;
+                t->like_display = !strncmp(name, "ILI211", 6);
+                return;
+            }
+        }
+        close(fd);
+    }
+}
+static void touch_read(touch_t *t) {
+    inev_t e[64];
+    ssize_t n;
+    while (t->fd >= 0 && (n = read(t->fd, e, sizeof e)) > 0)
+        for (size_t i = 0; i < (size_t)n / sizeof *e; i++) {
+            if (e[i].type != EV_ABS) continue;
+            if (e[i].code == ABS_MT_SLOT) t->slot = e[i].value;
+            else if (t->slot) continue;
+            else if (e[i].code == ABS_MT_POSITION_X) t->rx = e[i].value;
+            else if (e[i].code == ABS_MT_POSITION_Y) t->ry = e[i].value;
+            else if (e[i].code == ABS_MT_TRACKING_ID) { if (e[i].value < 0 && t->down) t->lifted = 1; t->down = e[i].value >= 0; }
+        }
+}
+static int touch_busy(touch_t *t) {   /* a finger on the glass, as the device has it now */
+    unsigned char k[KEY_MAX / 8 + 1] = {0};
+    return t->down || (xioctl(t->fd, EVIOCGKEY(sizeof k), k) >= 0 && bit_at(k, BTN_TOUCH));
+}
+static int touch_put(touch_t *t, const int (*a)[3], int n) {
+    inev_t e[12];
+    memset(e, 0, sizeof e);
+    for (int i = 0; i < n; i++) { e[i].type = (uint16_t)a[i][0]; e[i].code = (uint16_t)a[i][1]; e[i].value = a[i][2]; }
+    return write(t->fd, e, sizeof *e * (size_t)n) == (ssize_t)(sizeof *e * (size_t)n);
+}
+static int touch_tap(touch_t *t, int x, int y) {
+    static int id = 20000;
+    id = id >= 30000 ? 20000 : id + 1;
+    const int dn[][3] = {{EV_ABS, ABS_MT_SLOT, 0}, {EV_ABS, ABS_MT_TRACKING_ID, id}, {EV_ABS, ABS_MT_POSITION_X, x}, {EV_ABS, ABS_MT_POSITION_Y, y},
+                         {EV_KEY, BTN_TOUCH, 1}, {EV_ABS, ABS_X, x}, {EV_ABS, ABS_Y, y}, {EV_SYN, SYN_REPORT, 0}};
+    const int up[][3] = {{EV_ABS, ABS_MT_SLOT, 0}, {EV_ABS, ABS_MT_TRACKING_ID, -1}, {EV_KEY, BTN_TOUCH, 0}, {EV_SYN, SYN_REPORT, 0}};
+    int ok = touch_put(t, dn, 8);
+    usleep(60000);
+    return touch_put(t, up, 4) && ok;   /* the finger always goes up again */
+}
+/* the names in the strip under the page: their middles, left to right (up to max) */
+static int strip_names(const fbmap_t *m, int rot, int ox, int oy, int *mid, int max) {
+    int lw = rot & 1 ? (int)m->h : (int)m->w, lh = rot & 1 ? (int)m->w : (int)m->h;
+    int v0 = oy + PG_H + 3, v1 = lh - 3, n = 0, from = -1, last = -100;
+    (void)ox;
+    if (v1 - v0 < 20 || lw > 4096) return 0;
+    for (int u = 1; u <= lw; u++) {
+        int hits = 0, rows = 0;
+        if (u < lw)
+            for (int v = v0; v < v1; v++) {
+                uint8_t a[3], b[3];
+                if (!turned_rgb(m, rot, lw, lh, u - 1, v, a) || !turned_rgb(m, rot, lw, lh, u, v, b)) continue;
+                rows++;
+                hits += abs((a[0] + a[1] + a[2]) - (b[0] + b[1] + b[2])) > 90;
+            }
+        int ink = hits > 0 && hits < rows * 3 / 4;   /* an edge from top to bottom is a border between tabs, not a letter */
+        if (ink && from < 0) from = u;
+        if (ink) last = u;
+        if (from >= 0 && (u == lw || u - last > 22)) {
+            if (last - from >= 12 && n < max) mid[n++] = (from + last) / 2;
+            from = -1;
+        }
+    }
+    return n;
+}
+/* which of them is the open one: its tab looks different from all the others (-1: can't tell) */
+static int strip_open(const fbmap_t *m, int rot, int oy, const int *mid, int n) {
+    int lw = rot & 1 ? (int)m->h : (int)m->w, lh = rot & 1 ? (int)m->w : (int)m->h, best = -1;
+    float l[24], d1 = 0, d2 = 0;
+    if (n < 3 || n > 24) return -1;
+    for (int i = 0; i < n; i++) {
+        long s = 0; int k = 0;
+        for (int v = oy + PG_H + 4; v < lh - 3; v++)
+            for (int u = mid[i] - 24; u <= mid[i] + 24; u += 2) { uint8_t c[3]; if (turned_rgb(m, rot, lw, lh, u, v, c)) { s += c[0] + c[1] + c[2]; k++; } }
+        l[i] = k ? (float)s / (float)k : 0;
+    }
+    for (int i = 0; i < n; i++) {
+        float o[24], med;
+        memcpy(o, l, sizeof(float) * (size_t)n);
+        for (int a = 1; a < n; a++) for (int b = a; b > 0 && o[b] < o[b - 1]; b--) { float x = o[b]; o[b] = o[b - 1]; o[b - 1] = x; }
+        med = o[n / 2];
+        float d = fabsf(l[i] - med);
+        if (d > d1) { d2 = d1; d1 = d; best = i; } else if (d > d2) d2 = d;
+    }
+    return d1 > 12 && d1 > 1.8f * d2 ? best : -1;
+}
+static void strip_raw(const touch_t *t, const fbmap_t *m, int rot, int u, int v, int *x, int *y) {
+    int lw = rot & 1 ? (int)m->h : (int)m->w, lh = rot & 1 ? (int)m->w : (int)m->h, dx, dy;
+    switch (rot) {
+    case 0: dx = u; dy = v; break;
+    case 1: dx = lh - 1 - v; dy = u; break;
+    case 2: dx = lw - 1 - u; dy = lh - 1 - v; break;
+    default: dx = v; dy = lw - 1 - u;
+    }
+    *x = t->x0 + (int)((long long)dx * (t->x1 - t->x0) / (int)m->w);
+    *y = t->y0 + (int)((long long)dy * (t->y1 - t->y0) / (int)m->h);
+}
+
+static void *page_thread(void *arg) {
+    (void)arg;
+    overlay_t o;
+    memset(&o, 0, sizeof o);
+    o.fd = -1;
+    int rot = 3, ox = 0, oy = 86, fails = 0;
+    touch_t t;
+    memset(&t, 0, sizeof t);
+    t.fd = -1;
+    int seen = -1, want = -1, taps = 0, wait = 0, strikes = 0, since = 100, off = 0, at = -1;   /* since: looks since a finger went up */
+    int hx = 0, hy = 0, mine = 0, gone = 0;      /* the last tap, and whether it was ours */
+    while (__atomic_load_n(&g_page_run, __ATOMIC_ACQUIRE)) {
+        usleep(want >= 0 || __atomic_load_n(&g_ask, __ATOMIC_ACQUIRE) >= 0 ? 50000 : 150000);
+        if (!__atomic_load_n(&g_want, __ATOMIC_ACQUIRE) || fails > 20) { __atomic_store_n(&g_page, -1, __ATOMIC_RELEASE); if (!g_want) { fails = 0; o.fd = -1; seen = want = -1; if (t.fd >= 0) { close(t.fd); t.fd = -1; t.down = t.slot = 0; } __atomic_store_n(&g_ask, -1, __ATOMIC_RELEASE); } continue; }
+        if (o.fd < 0) {   /* MPC's own display handle, and the screen that is on */
+            int fds[8], n = find_card_fds(&o, fds, 8);
+            for (int i = 0; i < n && o.fd < 0; i++) {
+                struct drm_mode_card_res res;
+                uint32_t ids[16];
+                memset(&res, 0, sizeof res);
+                res.crtc_id_ptr = (uint64_t)(uintptr_t)ids;
+                res.count_crtcs = 16;
+                if (xioctl(fds[i], DRM_IOCTL_MODE_GETRESOURCES, &res)) continue;
+                for (uint32_t k = 0; k < res.count_crtcs && k < 16; k++) {
+                    struct drm_mode_crtc c;
+                    memset(&c, 0, sizeof c);
+                    c.crtc_id = ids[k];
+                    if (!xioctl(fds[i], DRM_IOCTL_MODE_GETCRTC, &c) && c.fb_id) { o.fd = fds[i]; o.crtc_id = ids[k]; break; }
+                }
+            }
+            if (o.fd < 0) { fails++; continue; }
+        }
+        fbmap_t m;
+        if (scanout_open(&o, &m)) { fails++; o.fd = -1; continue; }
+        fails = 0;
+        int p = page_find(&m, &rot, &ox, &oy);
+        if (p >= 0) __atomic_store_n(&g_page, p, __ATOMIC_RELEASE);
+        /* ---- the desktop's request */
+        touch_open(&t);
+        if (t.fd >= 0) {
+            touch_read(&t);
+            since++;
+            if (t.lifted) { t.lifted = 0; if (!wait) { hx = t.rx; hy = t.ry; mine = 0; } since = 0; }
+            if (p >= 0 && p < PG_N && seen >= 0 && p != seen && since * (want >= 0 ? 50 : 150) < 900) {   /* that tap opened this page */
+                t.known[p] = 1; t.kx[p] = hx; t.ky[p] = hy;
+                if (!mine) strikes = 0;
+                if (mine && at >= 0) off = p - at;
+                since = 100;
+            }
+            int a = __atomic_exchange_n(&g_ask, -1, __ATOMIC_ACQ_REL);
+            if (a >= 0) { want = strikes < 3 ? a : -1; taps = wait = gone = 0; }
+            if (want >= 0) {
+                if (p == want) { want = -1; strikes = 0; wait = 0; }
+                else if (p < 0) { if (++gone > 20) want = -1; }               /* VADER isn't on the display: nothing is touched */
+                else if (wait > 0 && p == seen) wait--;                        /* the last tap may still be at work */
+                else if (touch_busy(&t)) { if (++gone > 60) want = -1; }
+                else if (taps >= PG_TAPS) { want = -1; strikes++; }
+                else {
+                    int x = 0, y = 0, go = 0;
+                    if (t.known[want] && !taps) { x = t.kx[want]; y = t.ky[want]; at = -1; go = 1; }
+                    else if (t.like_display) {
+                        int mid[24], n = strip_names(&m, rot, ox, oy, mid, 24), lh = rot & 1 ? (int)m.w : (int)m.h;
+                        int open = n < PG_N ? strip_open(&m, rot, oy, mid, n) : -1;
+                        if (open >= 0) off = p - open;
+                        if (n >= 2) {   /* all of them, or the ones the strip has room for: the first tap tells which these are */
+                            int k = want - (n >= PG_N ? 0 : off);
+                            at = k < 0 ? 0 : k >= n ? n - 1 : k;
+                            strip_raw(&t, &m, rot, mid[at], (oy + PG_H + lh) / 2, &x, &y);
+                            go = 1;
+                        }
+                    }
+                    if (!go || !touch_tap(&t, x, y)) { want = -1; strikes++; }
+                    else { hx = x; hy = y; mine = 1; since = 0; taps++; wait = 14; }
+                }
+            }
+        }
+        if (p >= 0) seen = p;
+        scanout_close(&m);
+    }
+    if (t.fd >= 0) close(t.fd);
+    return NULL;
+}
+void overlay_page_start(int want) {
+    __atomic_store_n(&g_want, want, __ATOMIC_RELEASE);
+}
+int overlay_page(void) { return __atomic_load_n(&g_page, __ATOMIC_ACQUIRE); }
+static pthread_mutex_t g_page_lock = PTHREAD_MUTEX_INITIALIZER;
+static pthread_t g_page_th;
+static int g_page_users;
+void overlay_page_open(const char *plugin_dir) {   /* a VADER starts; the thread is shared by all of them */
+    pthread_mutex_lock(&g_page_lock);
+    if (!g_page_users++ && plugin_dir && plugin_dir[0]) {
+        snprintf(g_page_off, sizeof g_page_off, "%s/pagefollow.off", plugin_dir);
+        if (access(g_page_off, F_OK) != 0 && access("/proc/self/fd", R_OK) == 0) {
+            g_page_run = 1;
+            if (pthread_create(&g_page_th, NULL, page_thread, NULL)) g_page_run = 0;
+        }
+    }
+    pthread_mutex_unlock(&g_page_lock);
+}
+void overlay_page_close(void) {
+    pthread_mutex_lock(&g_page_lock);
+    if (!--g_page_users && g_page_run) {
+        __atomic_store_n(&g_page_run, 0, __ATOMIC_RELEASE);
+        pthread_join(g_page_th, NULL);
+        g_page = -1;
+    }
+    pthread_mutex_unlock(&g_page_lock);
 }

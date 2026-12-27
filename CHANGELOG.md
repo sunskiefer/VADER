@@ -1,5 +1,85 @@
 # Changelog
 
+## 0.11.4 (Force, MPC and desktop, one release)
+
+**Tried by the author** on an Akai Force (MPC OS 3.9.1) and in a DAW on Windows, with PLUG between the two (2026-12-27).
+
+- Two SunsKiefer presets load their own file: NRML TN 1 loads `lightning.svg` and SNTH SLF 1 loads `VALEN.png` (both loaded `wave.svg`).
+  SNTH SLF 1 sounds different for it: its shape follows the loaded file. Nothing else changed.
+- To know: the other SunsKiefer presets load `wave.svg` (two load `gear.png`), the file named in them when they were saved. The 20
+  spirograph pictures and `VALEN.png` are in the FILE list: load one and save the preset to keep it with the sound.
+
+## 0.11.3 (Force, MPC and desktop, one release)
+
+**Not tried on a device yet** (offline, 2026-12-27).
+
+- **The 111 SunsKiefer presets sound as they were made.** 0.11.2 played `vader 54` in every corner whose saved sample number is past the
+  last file; in the version they were made on (0.10.1) such a corner plays its voice, and it does again. All 111 were compared by sound with
+  0.10.1. Nothing else changed.
+
+## 0.11.2 (Force, MPC and desktop, one release)
+
+**Not tried on a device yet** (offline, 2026-12-26). 0.11.1 was tried by the author on an Akai Force and in a DAW: what was wrong is fixed here.
+
+- **A preset opens on the timbre it was made on** (47 of them on TIMBRE B) and uses the voice count it was saved with.
+- **Changing preset no longer floods the host.** It reported 560 values in one block of sound, 2900 from MPC's own preset menu; now only what
+  changed, 12 at a time. The delay's memory is not wiped in one go any more, and the FOURIER shape is drawn from a table.
+- The sample of the preset before no longer sounds while the new one loads.
+- **PLUG, pages**: the device's page was never found on a real device (a mistake in how VADER looked for its display); fixed. And the
+  other way is new: a page opened on the desktop is opened on the device, by a tap on its tab. Only while VADER is on the screen and no
+  finger is on it. On touchscreens other than the Force's, a page has to be opened by hand there once first.
+- 21 pictures more in the FILE list.
+
+## 0.11.1 (Force, MPC and desktop, one release)
+
+**Not tried on a device yet.** Offline (2026-12-26): see the end of this entry.
+
+- **Presets and projects come back exactly as saved.** A sound now saves the name and folder of its shape or picture **and of its
+  four samples**, and finds them by name, also when the list changed or the sound moved between the computer and the
+  Force. A file that isn't there is shown as NOT FOUND with its name; no other file is put in its place, and a corner without its sample plays its
+  voice. The numbers older versions saved are still read.
+- **Loading never presses buttons.** A DAW could save RANDOMIZE, LOAD or RESCAN as pressed, and loading the project or
+  preset pressed them again, which changed the sound. Files saved that way load right now.
+- **The 111 SunsKiefer presets** are made again from their repaired files, each with its own shape and samples. Nothing of the preset
+  before is left over (a picture loaded earlier used to stay and change the sound).
+- **Changing preset is silent at once**: notes, delay, HOLD, chorus and reverb of the old sound stop, without a click. A preset with HOLD
+  loops the first notes you play.
+- **The preset list on the device**: tap the name, all 133 are there. One click of the data wheel is one preset (it jumped).
+- **A proper FILE list**: folders open, a tapped file loads, names of any length work, files stay in their folders. The desktop has ADD
+  FOLDER for any folder of the computer.
+- The data wheel works on the lists of presets, files and samples while they are open.
+- **PLUG**: the desktop turns to the page opened on the device, and shows the device's own files. MIDI CC 22 and 23 turn the desktop's pages on
+  every page (they only did on MAIN and SCREEN).
+- **The desktop shares its screen** with phones and tablets, as the device does; the address is on its ORBIT page (0.11.0 had an empty box there).
+- Two VADERs in one project could disturb each other's sound on a computer with several cores: fixed.
+- PLUG needs 0.11.1 on both sides.
+
+Checked offline: the engine, names, preset, voice, wheel, page, server and PLUG tests; as ARM code (32 and 64-bit) under qemu the engine, names, preset, voice, server and PLUG tests.
+All 111 original DAW files load in the Linux VST2 with every value, shape and sample as saved.
+
+## 0.11.0 (Force, MPC and desktop, one release)
+
+Not released. Tried by the author on an Akai Force and in a DAW: what was wrong is fixed in 0.11.1. Offline (2026-12-25): the engine, preset, voice, server and PLUG tests pass as ARM code
+under qemu, and the desktop window was plugged into the ARM build and worked both ways.
+
+- **A new look on every page**, on the Force, the MPCs and in the desktop window: one moulded near-black slab, the blue
+  light under the slider slots, handles and buttons of the same material, the font Outfit. Every control stays where it
+  was. The picture in the middle of MAIN is untouched.
+- **133 presets**: the 111 SunsKiefer presets join VADER's 22. Each gives exactly the values it was saved with; where one
+  asked for a sample that never existed, the corner's voice plays, as it did when the sound was made.
+- **Four PRO voices** on the VOICES page, from PrLogueXXL: PRO VCO, PRO NOISE, PRO WAVES (KORG's wavetables) and PRO VPM.
+  They come last in the VOICE list, so saved sounds keep their voices. Their TYPE and WAVE read as names.
+- **The sample's START, END and LENGTH are on the VOICES page**, with CORNER SELECT, under the four voices. The WINDOW page
+  is gone: eleven pages.
+- The envelope on MAIN is one joined line with a soft light under it (it was a row of strokes).
+- MPC's own numbers and names on the pages are larger. The preset field shows the longest names whole (it lost its
+  caption, PRESET).
+- Desktop: the preset list opens in sheets of 60 (it listed 16). The words are drawn by the window, so they stay sharp at
+  any size.
+- MIDI CC and NRPN control work as before.
+- To know: the VOICE and PRESET lists are longer, so host automation recorded on those two parameters in 0.10.x points at
+  another entry. Saved projects and MY PRESETS are not affected. PLUG needs 0.11.0 on both sides.
+
 ## 0.10.7 (Force and desktop, one release)
 
 Pictures on the IMAGE page work the way the page promises. **Not tried on a device yet** (offline only, 2026-11-20: every

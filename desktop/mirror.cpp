@@ -86,7 +86,9 @@ void MirrorClient::plug(const std::string &address) {
         fVersion.clear();
         fReadout.clear();
         fReadLine = 0;
+        for (bool &b : fTxtNew) b = false;
     }
+    fPage = -1;
     fGen++;
     fWant = true;
     if (!fThread.joinable()) {
@@ -119,6 +121,19 @@ void MirrorClient::readout(char *buf, int n, float *line) {
 }
 
 /* ---------------------------------------------------------------------------------------------- the audio thread's side */
+std::string MirrorClient::webAddress() {
+    std::lock_guard<std::mutex> g(fLock);
+    return "http://" + fAddr + ":" + std::to_string(fPort) + "/";
+}
+
+bool MirrorClient::takeText(int slot, std::string &out) {
+    std::lock_guard<std::mutex> g(fLock);
+    if (!fTxtNew[slot]) return false;
+    fTxtNew[slot] = false;
+    out = fTxt[slot];
+    return true;
+}
+
 bool MirrorClient::takeState(std::string &out) {
     std::lock_guard<std::mutex> g(fLock);
     if (!fHaveState) return false;
@@ -148,6 +163,13 @@ void MirrorClient::sendFire(uint16_t idx) {
     if (!plugged()) return;
     unsigned char m[7] = {0x42};
     memcpy(m + 1, &idx, 2);
+    std::lock_guard<std::mutex> g(fLock);
+    if (fOut.size() < 65536) fOut.insert(fOut.end(), m, m + 7);
+}
+
+void MirrorClient::sendPage(int page) {
+    if (!plugged()) return;
+    unsigned char m[7] = {0x44, (unsigned char)page};
     std::lock_guard<std::mutex> g(fLock);
     if (fOut.size() < 65536) fOut.insert(fOut.end(), m, m + 7);
 }
@@ -358,6 +380,13 @@ void MirrorClient::handle(const unsigned char *m, size_t n) {
         }
         break;
     }
+    case 0x34: {   /* a list row or a file's name */
+        if (n < 2 || m[1] >= 96) return;
+        std::lock_guard<std::mutex> g(fLock);
+        fTxt[m[1]].assign((const char *)m + 2, n - 2);
+        fTxtNew[m[1]] = true;
+        break;
+    }
     case 0x33: {   /* the readout line */
         if (n < 5) return;
         float line;
@@ -387,7 +416,7 @@ void MirrorClient::handle(const unsigned char *m, size_t n) {
         break;
     }
     case 0x21: {   /* the screen's data: the phone page's view with the meters and the page counter */
-        if (n < 4 + 4 * (19 + 1 + 32 + 3 + 4 + 1)) return;
+        if (n < 4 + 4 * (19 + 1 + 32 + 3 + 4 + 1 + 1)) return;
         ovl_view_t v;
         memset(&v, 0, sizeof v);
         v.motion = m[1];
@@ -401,6 +430,8 @@ void MirrorClient::handle(const unsigned char *m, size_t n) {
         v.ps = getF(p); v.pe = getF(p); v.style = getF(p);
         for (int k = 0; k < 4; k++) v.im[k] = getF(p);
         v.pgctr = (int)getF(p);
+        v.page = (int)getF(p);
+        fPage.store(v.page, std::memory_order_relaxed);
         if (v.nballs < 0) v.nballs = 0;
         if (v.nballs > 16) v.nballs = 16;
         fPgctr.store(v.pgctr, std::memory_order_relaxed);
@@ -459,7 +490,7 @@ void MirrorClient::session() {
             out.swap(fOut);
         }
         for (size_t i = 0; i + 7 <= out.size(); i += 7)
-            if (!sendFrame(out.data() + i, out[i] == 0x42 ? 3 : 7)) return;
+            if (!sendFrame(out.data() + i, out[i] == 0x42 ? 3 : out[i] == 0x44 ? 2 : 7)) return;
     }
 }
 
@@ -496,7 +527,7 @@ void MirrorClient::run() {
         bool ok = false;
         const int tries = !typed.empty() && typed.find(':') == std::string::npos ? WEB_PORTS : 1;
         for (int k = 0; k < tries && !ok && fWant && fGen.load() == gen; k++)
-            ok = connectTo(addr, port + k);   /* a typed address: 6731, or the next ports if the Force fell back to one */
+            { ok = connectTo(addr, port + k); if (ok) { std::lock_guard<std::mutex> g(fLock); fAddr = addr; fPort = port + k; } }   /* a typed address: 6731, or the next ports if the Force fell back to one */
         if (!ok) {
             if (fWant && fGen.load() == gen) {
                 setState(Unreachable);

@@ -264,10 +264,12 @@ void screen_balls(screen_t *s, float fx, float fy, float ox, float oy, float orb
 }
 
 int env_pair_index(int r0, int r1) {
-    if (r0 > r1) { int t = r0; r0 = r1; r1 = t; }
+    /* 0.11.0: from the row the line comes in at to the row it leaves at, so the columns join into one line */
     if (r0 < 0) r0 = 0;
+    if (r1 < 0) r1 = 0;
+    if (r0 >= ENV_ROWS) r0 = ENV_ROWS - 1;
     if (r1 >= ENV_ROWS) r1 = ENV_ROWS - 1;
-    return r0 * ENV_ROWS - r0 * (r0 - 1) / 2 + (r1 - r0);
+    return r0 * ENV_ROWS + r1;
 }
 
 static float env_at(float u, float a, float d, float sus, float hold, float r) {
@@ -286,13 +288,9 @@ void screen_env(screen_t *s, float a, float d, float sus, float r) {
     float tot = A + D + H + R;
     for (int c = 0; c < ENV_COLS; c++) {
         float u0 = tot * c / ENV_COLS, u1 = tot * (c + 1) / ENV_COLS;
-        float lo = 2, hi = -1;
-        for (int k = 0; k <= 4; k++) {
-            float v = env_at(u0 + (u1 - u0) * k / 4, A, D, sus, H, R);
-            if (v < lo) lo = v;
-            if (v > hi) hi = v;
-        }
-        int r0 = (int)lroundf((1 - hi) * (ENV_ROWS - 1)), r1 = (int)lroundf((1 - lo) * (ENV_ROWS - 1));
+        float in = env_at(u0, A, D, sus, H, R), out = env_at(u1, A, D, sus, H, R);
+        if (u0 < A && u1 > A) out = 1;   /* the peak is in this column */
+        int r0 = (int)lroundf((1 - in) * (ENV_ROWS - 1)), r1 = (int)lroundf((1 - out) * (ENV_ROWS - 1));
         s->env[c] = (unsigned char)env_pair_index(r0, r1);
     }
 }

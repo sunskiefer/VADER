@@ -9,6 +9,7 @@
 set -euo pipefail
 cd "$(dirname "$0")/.."
 python3 tools/gen_params.py >/dev/null
+python3 tools/gen_web.py >/dev/null   # the phone's page (0.11.1: served by the desktop too)
 python3 tools/gen_desktop.py
 case "${1:-linux}" in
   linux)
@@ -31,7 +32,7 @@ case "${1:-linux}" in
       for b in "$S"/VADER.vst3; do [ -d "$b/Contents" ] && mkdir -p "$b/Contents/Resources" && cp -r Samples "$b/Contents/Resources/Samples" && cp -r shapes "$b/Contents/Resources/Shapes"; done
       cp -r Samples "$S/Samples"
       cp -r shapes "$S/Shapes"   # 0.10.6: the example shapes beside the plugin too (the plugin reads them from here and from its own Shapes folder)
-      cp docs/DESKTOP.md "$S/README.md"; cp LICENSE "$S/LICENSE"; cp desktop/THIRD_PARTY.md "$S/THIRD_PARTY.md"
+      cp docs/DESKTOP.md "$S/README.md"; cp LICENSE "$S/LICENSE"; cp desktop/THIRD_PARTY.md "$S/THIRD_PARTY.md"; cp third_party/logue-sdk/LICENSE "$S/LICENSE-logue-sdk.txt"
       (cd build/pkg && rm -f "../../dist/VADER-$V-desktop-$tag.zip" && python3 -m zipfile -c "../../dist/VADER-$V-desktop-$tag.zip" "VADER-$V-desktop-$tag")
       echo "dist/VADER-$V-desktop-$tag.zip"
     done ;;

@@ -1,5 +1,39 @@
-VADER for MPC OS 3.x (Akai Force / MPC): an orbit-based vector synth. Three zips: `VADER-<version>-mpc-sdk.zip` for MPC OS 3.10.1 or later (any MPC or Force, no mod: turn on External Plugin Support and copy the folder into `VST2 Plugins`); `VADER-<version>-mpc-armv7.zip` for the 32-bit MPCs and the Force and `VADER-<version>-mpc-aarch64.zip` for the 64-bit MPCs (Live III, XL, One G2, Key G2), both for the Open MPC Plugin Manager or by hand with INSTALL.md (root SSH access, e.g. MockbaMod).
-All hold the plugin with example shapes and samples. How to use it: [the user guide](https://github.com/sunskiefer/VADER/blob/main/docs/USER_GUIDE.md).
-Tested on a device when listed in tested.json (a pre-release until then). See CHANGELOG.md for what changed.
+# Which file do I need?
 
-**0.10.7** makes pictures work as the IMAGE page promises: a PNG or JPG you load feeds the IMAGE page only (BRIGHT, HUE, COLOUR and DEPTH read it under the orbiter, and it is drawn dim under whatever shape is selected), while shapes come from SVG and OBJ files; one file is loaded at a time, and MY PRESETS and projects come back with the picture or shape file they were saved with. BRIGHT now reads real brightness (it read green and cyan as black), the picture readings are smooth, files up to 96 MB and pictures up to 24 megapixels load (the limit was 4 MB), and a LOAD pressed while another file is loading waits its turn. On the desktop the dropdowns show their value again. **0.10.6** adds a Shapes folder to the desktop zip (inside the VST3 bundle and beside the VST2), read by the plugin like the Samples folder. **0.10.5** fixes the desktop plugin, where the per-corner envelope lines did not follow CORNER SELECT (the Force build was right). **0.10.4** makes the envelope per corner: with CORNER SELECT on A, B, C or D the ATTACK / DECAY / SUSTAIN / RELEASE lines are that corner's own envelope, on ALL they move every corner together as before; older saves load with their envelope on all four corners. **0.10.3** gives each corner's SAMPLE a dropdown list with a scrollbar (data wheel, touch or mouse) and makes the desktop window pure black. **0.10.2** made each corner's sample MODE the switch: OFF plays only the corner's voice, ONE SHOT or a LOOP plays only the sample (silence while it loads or when the file is not found, never the voice); MODE starts OFF. Otherwise 0.10.1: the 64-bit build for the newer MPCs and Akai's plugin format, packaged the way the Open MPC catalog reads it; the sound, pages, PLUG (the desktop plugin as the MPC's screen) and the companion screen are 0.9.2's. It has not been tried on a device yet (0.9.1 was tried on the Force). PolyForm Noncommercial license. The desktop plugins (VST3 and VST2 for Windows and Linux) are in the `desktop-0.10.7` release.
+| Your device | Its MPC OS | Download |
+|---|---|---|
+| **Akai Force, MPC X, Live, Live II, One, Key 61, Key 37** (Gen 1), modded | any 3.x, **3.9.1 included** | `VADER-0.11.4-mpc-armv7.zip` |
+| **MPC Live III, XL, One G2, Key G2** (Gen 2), modded | any 3.x | `VADER-0.11.4-mpc-aarch64.zip` |
+| **Any of the devices above, not modded** | **3.10.1 or later only** | `VADER-0.11.4-mpc-sdk.zip` |
+| **Windows or Linux computer** (VST3 and VST2) | | the [desktop-0.11.4 release](https://github.com/sunskiefer/VADER/releases/tag/desktop-0.11.4) |
+
+Take **one** file. It is the same VADER in all of them: same sound, pages and presets.
+
+- **Modded** means you can log in to the device over SSH (MockbaMod, for example) or you use the Open MPC Plugin Manager. The Plugin Manager picks the right file for you. By hand, follow `INSTALL.md` inside the zip.
+- **Not modded:** on the MPC open Preferences, Enhancements (Beta), and turn on Enable Enhancements and External Plugin Support. Copy the `L'Cronx - VST - VADER` folder from the zip into a folder named `VST2 Plugins` at the top of a USB stick, an SD card or the internal drive.
+- MPC OS 2.x is not supported.
+- **PLUG** (the desktop window as the screen of your Force or MPC) works with all three MPC files. The desktop and the device must both have 0.11.4.
+
+## New in 0.11.4
+
+- **The 111 SunsKiefer presets sound as they were made**: they open on their own timbre, with their own voice count, samples and voices.
+- **Changing preset is light**: only what is different is reported, a few values at a time, and the sample of the preset before never sounds.
+- **PLUG turns pages both ways**: open a page on the device and the desktop follows; open one on the desktop and the device follows.
+- 21 pictures more in the FILE list.
+
+## New in 0.11.1
+
+- Your sounds come back as saved: the shape or picture and all four samples, by name. A missing file is named, never replaced.
+- Loading a preset or project never presses a button (RANDOMIZE could change the sound).
+- Changing preset cuts the old sound at once: no delay or reverb tail.
+- Tap the preset name for the whole list; one click of the wheel is one preset.
+- FILE opens folders, loads names of any length, and leaves your files where they are.
+- PLUG: the desktop follows the page you open on the device and lists the device's own files.
+- A new look on every page and in the desktop window. Every control stays where it was.
+- 133 presets, 111 of them new, by SunsKiefer.
+- Four PRO voices from PrLogueXXL: two oscillators with cross modulation, noise, KORG's wavetables, and phase modulation in 16 types.
+- The sample's START, END and LENGTH are on the VOICES page. The WINDOW page is gone.
+
+**Tested:** 0.11.4 was tried by the author on an Akai Force (MPC OS 3.9.1), with PLUG to the desktop plugin on Windows (2026-12-27). Not yet tried on the newer MPCs; 0.10.7 was, on an MPC Live III (3.10.1).
+
+How to use it: [the user guide](https://github.com/sunskiefer/VADER/blob/main/docs/USER_GUIDE.md). Older versions: [CHANGELOG.md](https://github.com/sunskiefer/VADER/blob/main/CHANGELOG.md). Licence: PolyForm Noncommercial 1.0.0; the licences of the code by others are in the zip's `Licenses` folder.

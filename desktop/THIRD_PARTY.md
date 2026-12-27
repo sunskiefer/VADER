@@ -13,6 +13,7 @@ Everything in this table other than the VADER row was written by other people. I
 | stb_image, stb_truetype | public domain / MIT |
 | Xaymar's clean-room VST2 header (inside DPF) | BSD-3-Clause |
 | travesty, a clean-room VST3 interface (inside DPF) | ISC |
-| Chakra Petch (embedded font) | SIL Open Font License 1.1 |
+| KORG logue SDK: the "waves" oscillator and wavetables (`third_party/logue-sdk`), copyright 2018 KORG INC. | BSD 3-Clause, see LICENSE-logue-sdk.txt |
+| Outfit (embedded font) | SIL Open Font License 1.1 |
 
 VADER builds with no Steinberg SDK. VST is a trademark of Steinberg Media Technologies GmbH.

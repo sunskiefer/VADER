@@ -76,17 +76,17 @@ int main(void) {
     setp(s, "file", findfile(s, "crescent.png")); setp(s, "load", 1); waitload(s);
     E->get_param(s, "file_display", d, sizeof d);
     const char *t = state(s);
-    CHECK(!strcmp(d, "LOADED (IMAGE)") && has(t, "\nimage ") && has(t, "crescent.png") && !has(t, "\nuser "), "picture loaded: state has its image line, no shape-file line (%s)", d);
+    CHECK(!strcmp(d, "crescent.png") && has(t, "\nimage ") && has(t, "crescent.png") && !has(t, "\nuser "), "picture loaded: state has its image line, no shape-file line (%s)", d);
     setp(s, "user_slot", 201); setp(s, "save_user", 1);
     /* a shape file replaces it */
     setp(s, "file", findfile(s, "torus.obj")); setp(s, "load", 1); waitload(s);
     t = state(s);
     CHECK(has(t, "\nuser ") && has(t, "torus.obj") && !has(t, "\nimage "), "shape file loaded: it replaces the picture (one loaded file)");
     setp(s, "user_slot", 202); setp(s, "save_user", 1);
-    /* a factory preset leaves the loaded file alone */
+    /* 0.11.1: a factory preset has its own file or none: nothing of the sound before is left over */
     setp(s, "preset", 5);
     t = state(s);
-    CHECK(has(t, "torus.obj"), "factory preset: the loaded file stays");
+    CHECK(!has(t, "torus.obj"), "factory preset: the file loaded before is gone");
     /* a preset saved with nothing loaded */
     void *s2 = E->create("shapes");
     setp(s2, "preset", 2); setp(s2, "user_slot", 203); setp(s2, "save_user", 1);

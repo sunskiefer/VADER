@@ -157,6 +157,7 @@ typedef struct {
     int nrpn_msb;
     volatile char cc_changed[NPARAMS];   /* set from MIDI CC/NRPN, reported to the host at most every 1024 frames */
     int cc_report;           /* frames until CC-driven changes are reported again */
+    int list_hold;           /* VADER 0.11.1: frames in which a second tap of a list field is the same tap */
     int update_wait;         /* frames until another audioMasterUpdateDisplay may be sent (see housekeeping) */
     int program;             /* NPRESETS: the preset last picked (not in the engine's state; 0 after a reload) */
 #if SAMPLE_ACCURATE
@@ -216,7 +217,7 @@ static float str_to_norm(const param_t *p, const char *s) {
 static float get_norm(wrap_t *w, int i) {
     char buf[64];
     if (i < 0 || i >= NPARAMS) return 0;
-    if (popup_is(i)) return w->open[i];
+    if (popup_is(i)) return PARAMS[PARAMS[i].popup_of].int_display && PARAMS[PARAMS[i].popup_of].nopts <= 1 ? (w->open[i] > 0.5f ? 0.775f : 0.225f) : w->open[i];
     if (PARAMS[i].string_display) {
         /* a text param's value is not its text: a DSP may expose "<key>_on" (list-tile selection) */
         char k2[96];
@@ -240,6 +241,35 @@ static float settle(float pos, float cur, float last) {
     return dir > 0 ? ceilf(pos - 0.001f) : floorf(pos + 0.001f);
 }
 
+/* VADER 0.11.1: the data wheel on a long list (the lists of files and presets: a popup flag of a whole-number param). The wheel turns
+ * the control last touched, and for a list that is its field, whose param is the "open" flag: 0 or 1 leaves the wheel nowhere to go
+ * one way. So such a flag rests at 0.225 (closed) and 0.775 (open), a small move from there is a wheel click, and it moves the
+ * list's own choice by one (the list stays as it was); 0 and 1 are the taps. The skin shows the list at option 3 of 5. */
+#define LIST_REST(open_) ((open_) > 0.5f ? 0.775f : 0.225f)
+static int list_flag(int i) { return popup_is(i) && PARAMS[PARAMS[i].popup_of].int_display && PARAMS[PARAMS[i].popup_of].nopts <= 1; }
+static void list_flag_set(wrap_t *w, int i, float n) {
+    const int j = PARAMS[i].popup_of, was = w->open[i] > 0.5f;
+    const float d = n - LIST_REST(w->open[i]);
+    w->changed[i] = 1;   /* back to where it rests */
+    if (fabsf(d) < 0.12f) {
+        if (fabsf(d) < 0.0005f) return;
+        const param_t *t = &PARAMS[j];
+        const float span = t->max - t->min;
+        char b[64];
+        float v = roundf(get_norm(w, j) * span) + (d > 0 ? 1 : -1);
+        if (v < 0 || v > span) return;
+        norm_to_str(t, v / span, b, sizeof b);
+        eng_set(w, t->key, b);
+        w->changed[j] = 1;
+        w->need_update_display = 1;
+        return;
+    }
+    if (w->list_hold > 0) return;   /* the same tap again, from a control that sends it twice */
+    w->list_hold = 4410;
+    w->open[i] = was ? 0.0f : 1.0f;
+    if (!was) popup_close_others(w->open, w->holdFrames, i);
+}
+
 static void set_param_real(AEffect *e, int32_t i, float n) {
     wrap_t *w = e->object;
     TRACE(0, i, n);
@@ -247,6 +277,7 @@ static void set_param_real(AEffect *e, int32_t i, float n) {
     if (i < 0 || i >= NPARAMS) return;
     const param_t *p = &PARAMS[i];
     int nudge = 0;
+    if (list_flag(i)) { list_flag_set(w, i, n); return; }
     if (popup_set(w->open, i, n)) {
         if (w->open[i] > 0.5f) popup_close_others(w->open, w->holdFrames, i);   /* one list at a time */
         return;
@@ -482,7 +513,8 @@ static void housekeeping(AEffect *e, int32_t n) {
      * buttons bound to it drop their highlight. Done here, not inside
      * setParameter, so the host is not re-entered from its own call. */
     for (int i = 0; i < NPARAMS; i++)
-        if (w->holdFrames[i] > 0 && (w->holdFrames[i] -= n) <= 0) { w->holdFrames[i] = 0; w->master(&w->fx, audioMasterAutomate, i, 0, 0, 0.0f); }
+        if (w->holdFrames[i] > 0 && (w->holdFrames[i] -= n) <= 0) { w->holdFrames[i] = 0; w->master(&w->fx, audioMasterAutomate, i, 0, 0, list_flag(i) ? get_norm(w, i) : 0.0f); }
+    if (w->list_hold > 0) w->list_hold -= n;
     for (int i = 0; i < NPARAMS; i++)
         if (w->changed[i]) { w->changed[i] = 0; w->master(&w->fx, audioMasterAutomate, i, 0, 0, get_norm(w, i)); }
     /* Text params are polled, not only read after a screen tap, because MIDI alone can change them (a pad plays
@@ -694,7 +726,9 @@ static void set_program(wrap_t *w, int idx) {
     const param_t *pp = &PARAMS[PROG_PARAM];
     snprintf(buf, sizeof buf, "%d", pp->nopts > 1 ? idx : (int)lroundf(pp->min) + idx);
     eng_set(w, pp->key, buf);
+#if !HAS_DIRTY   /* VADER 0.11.2: the engine says which changed, a few at a time: all 2393 in one block froze the MPC */
     for (int i = 0; i < NPARAMS; i++) w->changed[i] = !popup_is(i);   /* a preset may change anything */
+#endif
 #endif
     w->need_update_display = 1;
 }

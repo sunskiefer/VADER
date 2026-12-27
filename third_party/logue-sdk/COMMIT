@@ -1,0 +1,5 @@
+e78b16c6068b1c30fc072f2aebb8da5eef6c005c Tue Oct 20 15:50:47 2026 +0900
+
+Changed for VADER (0.11.0): only the files the PRO WAVES voice needs are here; prologue-inc/osc_api.h runs at 44100 Hz; the six wave
+pointer tables (websim-dsp/waves-*.c) are aligned to 8 bytes, for 64-bit processors. src/zynth/pro_waves.cc carries the
+oscillator's cycle (waves.cpp) with its one global state turned into an argument.

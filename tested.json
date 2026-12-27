@@ -28,5 +28,11 @@
     "device": "MPC Live III",
     "firmware": "3.10.1",
     "date": "2026-11-21"
+  },
+  {
+    "version": "0.11.4",
+    "device": "Akai Force",
+    "firmware": "3.9.1",
+    "date": "2026-12-27"
   }
 ]

@@ -35,6 +35,9 @@ public:
     std::string address();                     /* the Force's address (found or typed) */
     std::string forceVersion();                /* what the Force said it runs (after hello) */
     void readout(char *buf, int n, float *line);   /* the Force's top line */
+    int page() const { return fPage.load(std::memory_order_relaxed); }   /* 0.11.1: the page the Force shows, -1: not known */
+    std::string webAddress();                  /* http://address:port/ of the Force's own screen page */
+    bool takeText(int slot, std::string &out); /* 1: this text (web.h MIR_TXT_..) came since the last call */
     int pgctr() const { return fPgctr.load(std::memory_order_relaxed); }
     overlay_t *bus() { return &fBus; }         /* the Force's screen data, as the engine's own bus */
 
@@ -43,8 +46,9 @@ public:
     size_t takeDeltas(std::vector<Delta> &out);
     void sendSet(uint16_t idx, float v);
     void sendFire(uint16_t idx);
+    void sendPage(int page);   /* 0.11.2: this window turned to a page: the Force too */
 
-    static const int kProto = 1;
+    static const int kProto = 2;
 
 private:
     void run();
@@ -61,7 +65,9 @@ private:
     std::thread fThread;
     std::atomic<bool> fWant{false}, fStop{false};
     std::atomic<int> fState{Off};
-    std::atomic<int> fPgctr{0};
+    std::atomic<int> fPgctr{0}, fPage{-1};
+    std::string fTxt[96];
+    bool fTxtNew[96] = {};
     std::atomic<unsigned> fGen{0};
     mutable std::mutex fLock;
     std::string fAddr, fAddrTyped, fVersion, fStateText, fReadout;

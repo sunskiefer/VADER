@@ -23,6 +23,17 @@ $VG build/host/nudge_test
 # 0.10.7: MY PRESETS come back with the file they were saved with (a picture, a shape file, or none)
 $CC -O1 -g -w -std=gnu11 -Ibuild -Ithird_party/mpc-vst-plugins/wrapper $INCS test/preset_file_test.c $ENG -lm -lpthread -ldl -lstdc++ -o build/host/preset_file_test
 $VG build/host/preset_file_test
+# 0.11.0: every factory preset against its own file, the PRO voices
+$CC -O1 -g -w -std=gnu11 -Ibuild -Ithird_party/mpc-vst-plugins/wrapper $INCS test/pro_test.c $ENG -lm -lpthread -ldl -lstdc++ -o build/host/pro_test
+build/host/pro_test
 $CC -O1 -g -w -std=gnu11 -Ibuild -Ithird_party/mpc-vst-plugins/wrapper $INCS test/skin_dump.c $ENG -lm -lpthread -ldl -lstdc++ -o build/host/skin_dump
+# 0.11.1: files by name, folders, a preset change without a tail, the page marks
+$CC -O1 -g -w -std=gnu11 -Ibuild -Ithird_party/mpc-vst-plugins/wrapper $INCS test/names_test.c $ENG -lm -lpthread -ldl -lstdc++ -o build/host/names_test
+$VG build/host/names_test
+$CC -O1 -g -w -std=gnu11 -Ibuild test/wheel_test.c $OBJS -lm -lpthread -ldl -lstdc++ -o build/host/wheel_test
+build/host/wheel_test
+python3 test/page_test.py
 python3 test/web_test.py
 python3 test/mirror_test.py
+# 0.11.2: PLUG's pages both ways, through a stand-in display and touchscreen
+bash test/pageturn_test.sh

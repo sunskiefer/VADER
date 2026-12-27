@@ -951,6 +951,7 @@ public:
         String key, value;
         bool empty = true;
         bool hasValue = false;
+        bool stateIsEverything = false; // VADER 0.11.1
         bool fillingKey = true; // if filling key or value
         char queryingType = 'i'; // can be 'n', 's' or 'p' (none, states, parameters)
 
@@ -1083,6 +1084,9 @@ public:
                         {
                             fStateMap[key] = value;
                             fPlugin.setState(key, value);
+                           #ifdef DISTRHO_PLUGIN_STATE_IS_EVERYTHING
+                            stateIsEverything = stateIsEverything || value.isNotEmpty();
+                           #endif
 
                            #if DISTRHO_PLUGIN_HAS_UI
                             if (connectedToUI)
@@ -1104,7 +1108,11 @@ public:
                             if (fPlugin.getParameterSymbol(j) != key)
                                 continue;
 
-                            if (fPlugin.getParameterHints(j) & kParameterIsInteger)
+                            if (stateIsEverything) // the state has set it already: only the host and the window hear of it
+                            {
+                                fvalue = fPlugin.getParameterValue(j);
+                            }
+                            else if (fPlugin.getParameterHints(j) & kParameterIsInteger)
                             {
                                 fvalue = std::atoi(value.buffer());
                             }
@@ -1134,7 +1142,8 @@ public:
                                 fParameterValueChangesForUI[kVst3InternalParameterBaseCount + j] = true;
                             }
                            #endif
-                            fPlugin.setParameterValue(j, fvalue);
+                            if (! stateIsEverything)
+                                fPlugin.setParameterValue(j, fvalue);
                             break;
                         }
                     }

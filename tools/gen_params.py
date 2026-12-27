@@ -19,6 +19,16 @@ import json
 import os
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+SK_DIR = os.path.join(ROOT, "presets", "sunskiefer")   # 0.11.0: the SunsKiefer presets, in name order (1, 2 ... 10)
+
+
+def _sk_key(f):
+    w = f[:-6].rsplit(" ", 1)
+    a, _, b = w[1].partition(".")
+    return (w[0].upper(), int(a), int(b or 0))
+
+
+SK_FILES = sorted((f for f in os.listdir(SK_DIR) if f.endswith(".vader")), key=_sk_key)
 
 SHAPES = ["CIRCLE", "FIGURE 8", "STAR", "SQUARE", "TRIANGLE", "LISSA 3:2", "LISSA 5:4", "ROSE 3", "ROSE 5",
           "SPIRAL", "HEART", "ZIGZAG", "SPIRO", "CUBE", "ICOSA", "USER"]
@@ -86,7 +96,7 @@ QR_VER, QR_N = 4, 33
 QR_BYTES = (QR_N + 7) // 8
 QR_MOD = 7                 # a module's size on the skin (px)
 QR_HOLE = 11               # modules under the logo (centred)
-ENV_FRAMES = ENV_ROWS * (ENV_ROWS + 1) // 2
+ENV_FRAMES = ENV_ROWS * ENV_ROWS
 
 # ---- per corner (x4, keys a_..d_): (field, name, default, min, max, options, int)
 CORNER = [
@@ -181,7 +191,7 @@ GLOBAL = [
     ("mix_dly", "DELAY", 0.15, 0, 1, None, False),
     ("volume", "VOLUME", 0.75, 0, 1, None, False),
     ("file", "SHAPE FILE", 0, 0, 499, None, True),
-    ("preset", "PRESET", 0, 0, 21, None, True),
+    ("preset", "PRESET", 0, 0, 21 + len(SK_FILES), None, True),   # 22 of VADER's own, then presets/sunskiefer
 ]
 TRIGGERS = [("tap", "TAP"), ("load", "LOAD"), ("rescan", "RESCAN")]
 # 0.2.0, appended at the end (saved projects keep every earlier index)
@@ -231,6 +241,11 @@ ENGINE_TAB = [
     ("DRONE", 16, [0, 3, 2, 5], ["WAVE", "STACK", "DETUNE", "MOTION"]),
     ("TEXTURE", 17, [0, 1, 3, 4], ["SOURCE", "DENSITY", "COLOR", "RESO"]),
     ("FX", 18, [0, 2, 4, 5], ["TYPE", "SWEEP DEPTH", "CHAOS", "WOBBLE"]),
+    # 0.11.0: PrLogueXXL's oscillators, appended (a saved project or preset keeps the voice it was saved with)
+    ("PRO VCO", 19, [0, 1, 2, 3], ["WAVE", "SHAPE", "VCO 2 PITCH", "CROSS MOD"]),
+    ("PRO NOISE", 20, [0, 1, 2, 3], ["TYPE", "COLOUR", "WIDTH", "KEY TRACK"]),
+    ("PRO WAVES", 21, [0, 1, 2, 3], ["WAVE A", "WAVE B", "MIX", "SHAPE"]),
+    ("PRO VPM", 22, [0, 1, 2, 3], ["TYPE", "DEPTH", "RATIO", "FEEDBACK"]),
 ]
 ENGINES = ["SYNTH"] + [e[0] for e in ENGINE_TAB]
 SOUND_LATE3 = []
@@ -313,6 +328,12 @@ POPUPS_LATE4 = ["smp_%s" % c for c in "abcd"]
 # CORNER SELECT (ALL: every corner); these hold each corner's own values
 SOUND_LATE7 = [("%s_%s" % (c, k), "%s %s" % (c.upper(), k.upper()), d, 0, 1, None, False)
                for c in "abcd" for k, d in (("attack", 0.05), ("decay", 0.4), ("sustain", 0.7), ("release", 0.35))]
+# 0.11.1 (appended): the lists of files (folder by folder) and of presets, built like the sample lists
+GLOBAL_LATE7 = [("file_scroll", "FILE LIST SCROLL", 0, 0, 100, None, True), ("pre_scroll", "PRESET LIST SCROLL", 0, 0, 100, None, True)]
+TRIGGERS_LATE5 = [("%s_pick_%d" % (k, i), "%s PICK %d" % (n, i + 1)) for k, n in (("file", "FILE"), ("pre", "PRESET")) for i in range(PICK_ROWS)] + \
+                 [("file_up", "FILE LIST UP"), ("file_dn", "FILE LIST DOWN"), ("pre_up", "PRESET LIST UP"), ("pre_dn", "PRESET LIST DOWN"),
+                  ("preset_again", "PRESET AS SAVED")]
+POPUPS_LATE5 = ["file", "preset"]
 POPUPS_LATE3 = ["%s_eng" % c for c in "abcd"] + ["self_scale", "drone_chord", "spd_curve"] + ["%s_rmode" % c for c in "abcd"] + ["smp_len_%s" % c for c in "abcd"] + ["sub_dir", "sub_shape"]
 
 # lists shown as a field that opens (the wrapper keeps their "open" flags)
@@ -349,7 +370,7 @@ def build():
             snd_slots.append("%s_%s" % (c, f))
     for k, *_ in SOUND + SOUND_LATE + SOUND_LATE2 + SOUND_LATE3 + SOUND_LATE4 + SOUND_LATE5 + SOUND_LATE6 + SOUND_LATE7:
         snd_slots.append(k)
-    glob_slots = [k for k, *_ in GLOBAL + GLOBAL_LATE + GLOBAL_LATE2 + GLOBAL_LATE3 + GLOBAL_LATE4 + GLOBAL_LATE5 + GLOBAL_LATE6]
+    glob_slots = [k for k, *_ in GLOBAL + GLOBAL_LATE + GLOBAL_LATE2 + GLOBAL_LATE3 + GLOBAL_LATE4 + GLOBAL_LATE5 + GLOBAL_LATE6 + GLOBAL_LATE7]
 
     # 1. the main page's corner knobs
     for i, (f, name) in enumerate(FRONT):
@@ -372,7 +393,7 @@ def build():
         if k == "file":
             extra = {"dynamic_display": True, "nudge_pct": 10}
         if k == "preset":
-            extra = {"dynamic_display": True}
+            extra = {"dynamic_display": True, "nudge_pct": 10}   # 0.11.1: a wheel click or a Q-Link event is one preset
         if k in ("corner", "timbre"):   # the corner knobs' names ("GEN 1 [A]") follow them: ask MPC to redraw (wrapper #486)
             extra = {"refresh_display": True}
         add(k, name, d, lo, hi, opts, isint, "GLOB", glob_slots.index(k), extra)
@@ -473,10 +494,65 @@ def build():
     # 0.10.4 (appended): each corner's envelope
     for k, name, d, lo, hi, opts, isint in SOUND_LATE7:
         add(k, name, d, lo, hi, opts, isint, "SND", snd_slots.index(k), {"dynamic_display": True})
+    # 0.11.1 (appended): the file and preset lists
+    for k, name, d, lo, hi, opts, isint in GLOBAL_LATE7:
+        add(k, name, d, lo, hi, opts, isint, "GLOB", glob_slots.index(k), None)
+    for k, name in TRIGGERS_LATE5:
+        add(k, name, 0, 0, 1, None, False, "TRIG", 0, {"momentary": True})
+    for li, (k, name) in enumerate((("file", "FILE"), ("pre", "PRESET"))):
+        for i in range(PICK_ROWS):
+            add("%s_row_%d" % (k, i), "%s ROW %d" % (name, i + 1), 0, 0, 1, None, False, "STR", 100 + li * PICK_ROWS + i, {"display": "string"})
+    for k in POPUPS_LATE5:
+        params.append({"key": k + "__open", "name": k + " list", "default": 0, "min": 0, "max": 1, "popup_of": k})
+        rows.append((k + "__open", "POPUP", 0, 0, 1, 0, 0, 0, None))
     for e in params:
         if e["key"] in ("attack", "decay", "sustain", "release"):
             e["dynamic_name"] = True   # the engine names them with the corner: ATTACK A / ATTACK ALL
     return params, rows, snd_slots, glob_slots
+
+
+def gen_presets(snd, glob, sdef, gdef):
+    """0.11.0: the SunsKiefer presets (presets/sunskiefer/*.vader, saved sounds) -> src/presets_sk.h: only what differs from
+    the defaults, by slot, so loading one on the audio thread is a copy and a short loop. What belongs to the instance
+    (which corner is on screen, the QR code) is left out, as in VADER's own presets."""
+    KEEP = {"corner", "alt", "motion", "file", "qr_show", "preset", "user_slot", "smp_st", "smp_en", "smp_ln",
+            "smp_scroll_a", "smp_scroll_b", "smp_scroll_c", "smp_scroll_d", "file_scroll", "pre_scroll"}
+    si, gi = {k: i for i, k in enumerate(snd)}, {k: i for i, k in enumerate(glob)}
+    L = ["/* GENERATED by tools/gen_params.py from presets/sunskiefer: do not edit. */", "#pragma once",
+         "typedef struct { unsigned char tag; short slot; float v; } skv_t;   /* tag 0, 1: timbre A, B; 2: the instance */",
+         "typedef struct { unsigned char t, m, l, i; float v; } smv_t;        /* a mode's own knob */",
+         "typedef struct { const char *name, *file; char how; const char *smp[4]; const skv_t *kv; const smv_t *mv; short nkv, nmv; } skpreset_t;"]
+    tab = []
+    for n, f in enumerate(SK_FILES):
+        kv, mv, file, how, vals = [], [], None, "0", {}
+        for line in open(os.path.join(SK_DIR, f)).read().split("\n"):
+            w = line.split(" ")
+            if w[0] in ("user", "image"):
+                file, how = line.split(" ", 1)[1], w[0][0]   # 'u': the shape, 'i': the picture only
+            elif line[:1] == "v" and len(w) == 5:
+                mv.append((int(w[0][1:]), int(w[1]), int(w[2]), int(w[3]), float(w[4])))
+            elif w[0] in ("a", "b") and w[1] in si:
+                vals[(w[0], w[1])] = float(w[2])
+            elif w[0] == "g" and w[1] in gi and w[1] not in KEEP:
+                vals[("g", w[1])] = float(w[2])
+        for t in "ab":   # saved before 0.10.4: one envelope for the timbre: every corner gets it
+            if not any(k[0] == t and k[1] == "a_attack" for k in vals):
+                for e in ("attack", "decay", "sustain", "release"):
+                    for c in "abcd":
+                        vals[(t, "%s_%s" % (c, e))] = vals.get((t, e), sdef[si[e]])
+        for (t, k), v in vals.items():
+            d = gdef[gi[k]] if t == "g" else sdef[si[k]]
+            if abs(v - d) > 1e-6:
+                kv.append(("abg".index(t), (gi if t == "g" else si)[k], v))
+        # 0.11.1: the samples by name (the numbers in these files are places in the list of the 54 that come with VADER)
+        smp = ["vader %d.wav" % int(vals[("g", "smp_" + c)]) if vals.get(("g", "smp_" + c), 0) >= 1 else None for c in "abcd"]
+        kv = [e for e in kv if not (e[0] == 2 and e[1] in [gi["smp_" + c] for c in "abcd"])]
+        L.append("static const skv_t SK_%d[] = {%s};" % (n, ", ".join("{%d,%d,%s}" % (a, b, cf(v)) for a, b, v in kv)))
+        L.append("static const smv_t SM_%d[] = {%s};" % (n, ", ".join("{%d,%d,%d,%d,%s}" % (a, b, c, d, cf(v)) for a, b, c, d, v in mv) or "{0,0,0,0,0.5f}"))
+        tab.append('    {"%s", %s, %s, {%s}, SK_%d, SM_%d, %d, %d},' % (f[:-6], '"%s"' % file if file else "0", "'%s'" % how if file else "0",
+                   ", ".join('"%s"' % x if x else "0" for x in smp), n, n, len(kv), len(mv)))
+    L += ["static const skpreset_t SK_PRESETS[] = {"] + tab + ["};", "#define NSK %d" % len(SK_FILES), ""]
+    open(os.path.join(ROOT, "src", "presets_sk.h"), "w").write("\n".join(L))
 
 
 def cf(v):
@@ -541,6 +617,7 @@ def write():
             sdef[r[2]] = float(r[5])
         elif r[1] == "GLOB":
             gdef[r[2]] = float(r[5])
+    gen_presets(snd, glob, sdef, gdef)
     L.append("#define NENG %d" % len(ENGINE_TAB))
     L.append("static const signed char ENG_ZID[NENG] = {%s};" % ", ".join(str(e[1]) for e in ENGINE_TAB))
     L.append("static const signed char ENG_SL[NENG][4] = {%s};" % ", ".join("{" + ", ".join(map(str, e[2])) + "}" for e in ENGINE_TAB))

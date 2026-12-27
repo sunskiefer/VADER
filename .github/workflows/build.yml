@@ -19,7 +19,7 @@ jobs:
         run: |
           sudo apt-get update
           sudo apt-get install -y clang valgrind qemu-user
-          pip install ziglang pillow numpy
+          pip install ziglang pillow numpy cairocffi opencv-python-headless
 
       - name: Tests (x86, under valgrind)
         run: test/run_tests.sh
@@ -59,6 +59,7 @@ jobs:
               --skin "build/skin/L'Cronx - VST - VADER" \
               --extra shapes:Shapes \
               --extra Samples:Samples \
+              --extra build/licenses:Licenses \
               --entry build/pluginlist-entry.xml \
               --version "$VERSION" \
               --about "VADER by L'Cronx: an orbit-based vector synth for MPC OS, with shapes and pictures of your own" \

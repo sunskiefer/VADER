@@ -309,19 +309,25 @@ void paths_gen(int m, const float *k, path_t *p) {
             else if (kind == 4 && paths_user) { int j = (int)(u * PATHN) % PATHN; sx_[i] = paths_user->x[j]; sy_[i] = paths_user->y[j]; }
             else { sx_[i] = 16 * powf(sinf(t), 3) / 16; sy_[i] = -(13 * cosf(t) - 5 * cosf(2 * t) - 2 * cosf(3 * t) - cosf(4 * t)) / 16; }
         }
+        /* 0.11.2: every angle here is a whole step of a circle of NPTS: from a table (worked out one by one they took up to
+         * tens of milliseconds on the Force, inside a preset change) */
+        static float ct[NPTS], st[NPTS];
+        static int have;
+        if (!have) { for (int i = 0; i < NPTS; i++) { ct[i] = cosf(TWO_PI * i / NPTS); st[i] = sinf(TWO_PI * i / NPTS); } have = 1; }
         static float cre[64], cim[64];
         static int cfq[64];
         for (int h = 0; h < 2 * keep + 1; h++) {   /* the circles: frequencies 0, +1, -1, +2, -2 ... of the shape's own transform */
             int fq = h == 0 ? 0 : (h & 1) ? (h + 1) / 2 : -(h / 2);
             float re = 0, im = 0;
-            for (int j = 0; j < M; j++) { float a = -TWO_PI * fq * j / M; re += sx_[j] * cosf(a) - sy_[j] * sinf(a); im += sx_[j] * sinf(a) + sy_[j] * cosf(a); }
+            for (int j = 0; j < M; j++) { int a = (-fq * j * (NPTS / M)) & (NPTS - 1); re += sx_[j] * ct[a] - sy_[j] * st[a]; im += sx_[j] * st[a] + sy_[j] * ct[a]; }
             cre[h] = re / M; cim[h] = im / M; cfq[h] = fq;
         }
         for (int i = 0; i < n; i++) {
-            float t = TWO_PI * i / n, xx = 0, yy = 0;
+            float xx = 0, yy = 0;
             for (int h = 0; h < 2 * keep + 1; h++) {
-                xx += cre[h] * cosf(cfq[h] * t) - cim[h] * sinf(cfq[h] * t);
-                yy += cre[h] * sinf(cfq[h] * t) + cim[h] * cosf(cfq[h] * t);
+                int a = (cfq[h] * i) & (NPTS - 1);
+                xx += cre[h] * ct[a] - cim[h] * st[a];
+                yy += cre[h] * st[a] + cim[h] * ct[a];
             }
             x[i] = xx; y[i] = yy;
         }

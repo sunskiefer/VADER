@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # Build VADER for MPC OS (armv7-a hard-float, glibc <= 2.31 so it also loads on MPC OS 2.x).
 #   ./build.sh                     (MPC_VST=../mpc-vst-plugins to use another framework checkout)
-# Needs: python3 + Pillow and numpy, a host gcc (for shadow_art), and Zig (pip install ziglang). No Docker.
+# Needs: python3 + Pillow, numpy, cairocffi and opencv-python-headless, a host gcc (for shadow_art), and Zig (pip install ziglang). No Docker.
 # Output: build/package/L'Cronx - VST - VADER/  (skin, vader.so and the Shapes folder)
 set -euo pipefail
 cd "$(dirname "$0")"
@@ -59,4 +59,11 @@ cp -r "build/skin/$NAME/." "$PKG/"
 cp build/arm/vader.so "$PKG/"
 mkdir -p "$PKG/Shapes" && cp shapes/* "$PKG/Shapes/"
 mkdir -p "$PKG/Samples" && cp Samples/* "$PKG/Samples/"   # 0.8: example samples (vader 1..54)
+# 0.11.0: the licences of the code inside travel with the plugin (KORG's and Mutable Instruments' ask for it)
+rm -rf build/licenses && mkdir -p build/licenses
+cp LICENSE build/licenses/VADER-LICENSE.txt
+cp third_party/logue-sdk/LICENSE build/licenses/KORG-logue-sdk-LICENSE.txt
+cp desktop/THIRD_PARTY.md build/licenses/THIRD_PARTY.md
+for f in $(ls third_party/mutable/LICENSE* third_party/lxr02open/LICENSE* 2>/dev/null); do cp "$f" "build/licenses/$(basename "$(dirname "$f")")-$(basename "$f").txt"; done
+cp -r build/licenses "$PKG/Licenses"
 echo "-> $PKG"

@@ -8,7 +8,9 @@ import socket, struct, time, os, sys, base64, subprocess, shutil, re
 root = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 tmp = os.path.join(root, "build", "host", "mirrorshapes")
 shutil.rmtree(tmp, ignore_errors=True); os.makedirs(tmp)
-env = dict(os.environ, VADER_WEB="1", VADER_BLOCKS="100000", VADER_REALTIME="1", VADER_DATA=tmp)
+shutil.copy(os.path.join(root, "shapes", "crescent.png"), tmp); shutil.copy(os.path.join(root, "Samples", "vader 1.wav"), tmp)
+env = dict(os.environ, VADER_WEB="1", VADER_BLOCKS="100000", VADER_REALTIME="1", VADER_DATA=tmp, VADER_PAGE_FILE=os.path.join(tmp, "page.txt"))
+open(os.path.join(tmp, "page.txt"), "w").write("5")
 # VADER_SKIN_DUMP: another build of skin_dump to test (test/arm_sim.sh: the 64-bit ARM one under qemu)
 dump = os.environ["VADER_SKIN_DUMP"].split() if os.environ.get("VADER_SKIN_DUMP") else [os.path.join(root, "build/host/skin_dump")]
 p = subprocess.Popen(dump + ["1", "2"], env=env, stdout=subprocess.DEVNULL, cwd=root)
@@ -70,9 +72,9 @@ try:
     assert hello[0] == 0x30, hello[:4]
     pr, np_, sc = struct.unpack_from("<III", hello, 1)
     ver = hello[15:15 + hello[14]].decode()   # hello[13] is our slot number
-    assert pr == 1 and np_ == NP and sc == schema, (pr, np_, sc, schema)
+    assert pr == 2 and np_ == NP and sc == schema, (pr, np_, sc, schema)
     print("hello ok: proto %d, %d parameters, schema %08x, version %s" % (pr, np_, sc, ver))
-    send(s, b"\x40" + struct.pack("<III", 1, NP, sc ^ 1))
+    send(s, b"\x40" + struct.pack("<III", 2, NP, sc ^ 1))
     time.sleep(0.3)
     try:
         r = s.recv(10); closed = r == b""
@@ -83,14 +85,20 @@ try:
     # 3. the right hello: the whole state comes, then frames
     s, buf = ws_connect("/mirror")
     frames(s, buf, 1)
-    send(s, b"\x40" + struct.pack("<III", 1, NP, sc))
-    got = frames(s, buf, 40, 2.0)
+    send(s, b"\x40" + struct.pack("<III", 2, NP, sc))
+    got = frames(s, buf, 140, 2.0)
     kinds_got = [g[0] for g in got]
     assert 0x31 in kinds_got, kinds_got
     st = [g for g in got if g[0] == 0x31][0]
     assert st[1:].startswith(b"VADER 1\n"), st[:20]
     print("state ok:", len(st), "bytes,", st[1:].count(b"\n"), "lines")
     assert 0x21 in kinds_got and 0x02 in kinds_got, kinds_got
+    # 0.11.1: the lists and file names as this device has them, and the page it shows
+    txt = {g[1]: g[2:].decode() for g in got if g[0] == 0x34}
+    assert "OFF" in txt[0] and "vader 1.wav" in txt[1] and txt[51].strip("> ") == "GLASS STAR" and "crescent.png" in " ".join(txt[k] for k in range(40, 50)), txt
+    view = [g for g in got if g[0] == 0x21][-1]
+    assert struct.unpack("<f", view[-4:])[0] == 5, view[-8:]
+    print("texts ok: %d; the page shown: 5" % len(txt))
     # the frame rate: about 60 a second
     buf2 = bytearray(); t0 = time.time(); n21 = 0
     while time.time() - t0 < 1.0:
@@ -102,8 +110,8 @@ try:
     s2, buf2 = ws_connect("/ws")   # a phone page to show up as "another client"? no: the Force's own change is the engine's. Use a second mirror as the changer
     s2.close()
     sB, bufB = ws_connect("/mirror")
-    frames(sB, bufB, 1); send(sB, b"\x40" + struct.pack("<III", 1, NP, sc))
-    assert any(g[0] == 0x31 for g in frames(sB, bufB, 30, 2.0))
+    frames(sB, bufB, 1); send(sB, b"\x40" + struct.pack("<III", 2, NP, sc))
+    assert any(g[0] == 0x31 for g in frames(sB, bufB, 140, 2.0))
     # drain
     frames(s, buf, 200, 0.3); frames(sB, bufB, 200, 0.3)
     i = idx["orb_speed"]
@@ -137,7 +145,7 @@ try:
     print("fire ok: RANDOMIZE sent %d changed values" % n)
     # 6. "again" sends the whole state once more
     send(sB, b"\x43")
-    assert any(g[0] == 0x31 for g in frames(sB, bufB, 80, 1.5))
+    assert any(g[0] == 0x31 for g in frames(sB, bufB, 200, 1.5))
     print("state again ok")
     s.close(); sB.close()
     print("MIRROR TEST PASSED")

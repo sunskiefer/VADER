@@ -2,7 +2,7 @@
   "name": "VADER",
   "vendor": "L'Cronx",
   "uid": "AnVd",
-  "version": 10006,
+  "version": 11004,
   "so": "vader.so",
   "params": "params.json",
   "layout": "layout.conf",

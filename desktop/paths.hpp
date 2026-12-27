@@ -1,9 +1,15 @@
 /* VADER desktop: where the shapes and "User Presets" live, and the example shapes of a first run.
  *   Windows  %APPDATA%\VADER\Shapes        Linux  ~/.local/share/VADER/Shapes   (XDG_DATA_HOME honoured)
  * The folder is named VADER, never the brand with its apostrophe: an apostrophe in a path breaks shell scripts, installers
- * and some hosts' file dialogs. The path is handed to the engine with forward slashes (the engine splits on '/'), and on
- * Windows as its short 8.3 form when that exists, so a user name with accents still opens with the engine's plain fopen. */
+ * and some hosts' file dialogs. Every path is UTF-8 with / between the folders (the engine splits on '/'; 0.11.1: on Windows
+ * desktop/compat.h opens it whatever its letters and length). */
 #pragma once
+#include <fstream>
 #include <string>
-
-std::string vaderShapesDir();          /* creates it (and the example shapes) when missing; "" when it cannot */
+#include <vector>
+std::string vaderShapesDir();                       /* the Shapes folder (made, with the examples, the first time) */
+std::vector<std::string> vaderFolders();            /* the folders added in the window */
+bool vaderAddFolder(const std::string &dir);        /* remembers one more; false: it was there already, or can't be written */
+std::ifstream vaderOpenIn(const std::string &path);
+std::ofstream vaderOpenOut(const std::string &path);
+std::string vaderFromAnsi(const std::string &path); /* a path from the framework, which may be in Windows' own code page */

@@ -56,6 +56,11 @@ static int find(const char *s) { return find_n(s, (int)strlen(s)); }
 
 /* ------------------------------------------------------------------------------------------------ the instance */
 #define MAXFILES 500
+#ifdef VADER_DESKTOP
+#define DESKTOP_BUILD 1   /* the phone's server starts with the window ("share"), not with every copy in a project */
+#else
+#define DESKTOP_BUILD 0
+#endif
 #define MAXHELD 32
 typedef struct { char *path, *label; } shapefile_t;   /* a shape file found: where it is, how it's listed */
 
@@ -63,8 +68,8 @@ typedef struct { char *path, *label; } shapefile_t;   /* a shape file found: whe
 typedef struct {
     float *d[2];
     int n[2], cur;
-    float sr;
-    char path[600], want[600];
+    float sr[2];                 /* 0.11.2: each with its own rate */
+    char path[1024], want[1024];
     int busy, joinable;
     pthread_t th;
     pthread_mutex_t lk;
@@ -182,14 +187,26 @@ typedef struct {
     int load_upics;
     int sent_r[3];
     unsigned char sent_im[4];
-    char user_file[1024];
+    char file_name[600];          /* 0.11.1: the loaded file as it is listed (or the one a preset asks for that isn't here) */
+    char file_kind;               /* 'u': it is the USER shape (a picture saved that way by an old version: shape and picture), 'i': the picture, 0: none */
+    int file_miss;                /* 1: that file isn't in any folder: nothing is loaded in its place */
+    char smp_name[4][600];        /* 0.11.1: each corner's sample by name ("": none); the number is only its place in the list */
+    int smp_miss[4];              /* 1: that sample isn't in any folder: the corner plays its voice */
+    char fb_dir[600];             /* the folder the FILE list shows ("": the top) */
+    short fb_file[MAXFILES + 1];  /* its rows: a file's index, or -1 - (index of a file inside) for a folder; row 0 may be BACK */
+    int fb_n, fb_up;
+    char *extra_shapes, *extra_samples;   /* the PC plugin's added folders, separated by '|' */
+    int was_plugged;
+    float was[NP];                /* 0.11.2: the values before a preset change */
+    int cut;                      /* 0.11.1: a preset was just loaded: the next block starts with empty effects */
+    float last_l, last_r, tail_l, tail_r; /* the last sample sent; what is left of it fades out in a few ms (no click) */
+    ovl_shape_t *pub;             /* the shape being published */
     pthread_t loader;
     int loader_joinable;
     volatile int load_state;     /* 0 idle, 1 loading, 2 done ok, 3 failed */
     path_t load_buf;
     char load_err[96];
     char load_name[1024];
-    char img_file[1024];         /* 0.10.7: the picture on the IMAGE page (a picture is not the shape) */
     char pending_load[1024];     /* 0.10.7: the file to load once the running load is in (a load is never dropped) */
     int pending_select;          /* its load_select */
     int run_select;              /* the running load's load_select (read when it lands) */
@@ -268,29 +285,129 @@ static void smp_front_sync(vader_t *s) {
 }
 /* 0.10.3: the SAMPLES page's pick lists: PICK_ROWS rows of file names per corner, from the scrollbar's position */
 #define PICK_ROWS 10
-static int pick_offset(vader_t *s, int c) {
-    int span = s->nwavs + 1 - PICK_ROWS;   /* entries: OFF, then the files */
-    if (span < 0) span = 0;
-    return (int)(s->g[G_SMP_SCROLL_A + c] / 100.0f * span + 0.5f);
+/* 0.11.1: list 4 is the FILE list (folder by folder), list 5 the presets; 0..3 are the corners' samples */
+#define L_FILE 4
+#define L_PRE 5
+static int preset_count(void);
+static const char *preset_name(int i);
+static const char *base_name(const char *p) {   /* after the last / or \ */
+    const char *b = p;
+    for (; *p; p++) if (*p == '/' || *p == '\\') b = p + 1;
+    return b;
 }
-static void pick_mark(vader_t *s, int c) { for (int i = 0; i < PICK_ROWS; i++) mark(s, P_SMP_ROW_A0 + c * PICK_ROWS + i); }
-static void pick_mark_all(vader_t *s) { for (int c = 0; c < 4; c++) pick_mark(s, c); }
+static const char *untag(const char *l) { const char *e = l[0] == '[' ? strstr(l, "] ") : NULL; return e ? e + 2 : l; }
+static const char *leaf(const char *l) { return base_name(untag(l)); }   /* the file's own name, without the folder it is in */
+/* a long name made to fit: its start and its end (where the number and the type are), never cut inside a letter */
+static void short_name(const char *in, int max, char *out, size_t len) {
+    int n = (int)strlen(in);
+    if (n <= max) { snprintf(out, len, "%s", in); return; }
+    int tail = max / 2 - 1, head = max - 3 - tail, t = n - tail;
+    while (head > 0 && ((unsigned char)in[head] & 0xC0) == 0x80) head--;
+    while (t < n && ((unsigned char)in[t] & 0xC0) == 0x80) t++;
+    snprintf(out, len, "%.*s...%s", head, in, in + t);
+}
+static int list_count(vader_t *s, int l) { return l < L_FILE ? s->nwavs + 1 : l == L_FILE ? s->fb_n : preset_count(); }
+static int list_slot(int l) { return l < L_FILE ? G_SMP_SCROLL_A + l : l == L_FILE ? G_FILE_SCROLL : G_PRE_SCROLL; }
+static int list_scroll_p(int l) { return l < L_FILE ? P_SMP_SCROLL_A + l : l == L_FILE ? P_FILE_SCROLL : P_PRE_SCROLL; }
+static int list_row_p(int l) { return l < L_FILE ? P_SMP_ROW_A0 + l * PICK_ROWS : l == L_FILE ? P_FILE_ROW_0 : P_PRE_ROW_0; }
+static int list_cur(vader_t *s, int l) {
+    if (l < L_FILE) return (int)s->g[G_SMP_A + l];
+    if (l == L_PRE) return s->preset;
+    for (int i = s->fb_up; i < s->fb_n; i++) if (s->fb_file[i] == (int)s->g[G_FILE]) return i;
+    return -1;
+}
+static int pick_offset(vader_t *s, int c) {
+    int span = list_count(s, c) - PICK_ROWS;   /* entries: OFF, then the files */
+    if (span < 0) span = 0;
+    return (int)(s->g[list_slot(c)] / 100.0f * span + 0.5f);
+}
+static void pick_scroll_by(vader_t *s, int c, int d) {
+    int span = list_count(s, c) - PICK_ROWS, off = pick_offset(s, c) + d;
+    if (span <= 0) return;
+    if (off < 0) off = 0;
+    if (off > span) off = span;
+    s->g[list_slot(c)] = 100.0f * off / span;
+    mark(s, list_scroll_p(c));
+}
+static void pick_mark(vader_t *s, int c) { for (int i = 0; i < PICK_ROWS; i++) mark(s, list_row_p(c) + i); }
+static void pick_mark_all(vader_t *s) { for (int c = 0; c <= L_PRE; c++) pick_mark(s, c); }
+static void vpath(const char *label, char *out, size_t len) {   /* "[CARD] a/b.png" -> "[CARD]/a/b.png" */
+    const char *e = label[0] == '[' ? strstr(label, "] ") : NULL;
+    if (e) snprintf(out, len, "%.*s/%s", (int)(e + 1 - label), label, e + 2);
+    else snprintf(out, len, "%s", label);
+}
 static void pick_row_text(vader_t *s, int c, int i, char *buf, int len) {
-    int e = pick_offset(s, c) + i;
-    int cur = (int)s->g[G_SMP_A + c];
-    const char *nm = e == 0 ? "OFF" : e - 1 < s->nwavs ? s->wavs[e - 1].label : "";
+    int e = pick_offset(s, c) + i, cur = list_cur(s, c);
+    char nm[160] = "";
+    if (e >= list_count(s, c)) { snprintf(buf, (size_t)len, "  "); return; }
+    if (c < L_FILE) {
+        if (e == 0 && s->smp_miss[c]) { char q[96]; short_name(leaf(s->smp_name[c]), 18, q, sizeof q); snprintf(nm, sizeof nm, "NOT FOUND: %s", q); }
+        else if (e == 0) snprintf(nm, sizeof nm, "OFF");
+        else short_name(s->wavs[e - 1].label, 30, nm, sizeof nm);
+    } else if (c == L_PRE) snprintf(nm, sizeof nm, "%s", preset_name(e));
+    else if (e < s->fb_up) snprintf(nm, sizeof nm, "< BACK");
+    else if (s->fb_file[e] >= 0) short_name(leaf(s->files[s->fb_file[e]].label), 34, nm, sizeof nm);
+    else {   /* a folder */
+        char vp[640], q[160];
+        vpath(s->files[-1 - s->fb_file[e]].label, vp, sizeof vp);
+        size_t dl = strlen(s->fb_dir);
+        char *r = vp + (dl ? dl + 1 : 0), *sl = strchr(r, '/');
+        if (sl) *sl = 0;
+        short_name(r, 32, q, sizeof q);
+        snprintf(nm, sizeof nm, "+ %s", q);
+    }
     snprintf(buf, (size_t)len, "%s%s", e == cur && nm[0] ? "> " : "  ", nm);
 }
 static void pick_scroll_to(vader_t *s, int c) {   /* the chosen file into view */
-    int span = s->nwavs + 1 - PICK_ROWS, cur = (int)s->g[G_SMP_A + c];
-    if (span <= 0) return;
+    int span = list_count(s, c) - PICK_ROWS, cur = list_cur(s, c);
+    if (span <= 0 || cur < 0) return;
     int off = pick_offset(s, c);
     if (cur >= off && cur < off + PICK_ROWS) return;
     int want = cur - PICK_ROWS / 2;
     if (want < 0) want = 0;
     if (want > span) want = span;
-    s->g[G_SMP_SCROLL_A + c] = 100.0f * want / span;
-    mark(s, P_SMP_SCROLL_A + c);
+    s->g[list_slot(c)] = 100.0f * want / span;
+    mark(s, list_scroll_p(c));
+}
+/* the FILE list's rows: BACK (not at the top), the folders in this folder, its files */
+static void fb_build(vader_t *s) {
+    size_t dl = strlen(s->fb_dir);
+    s->fb_up = dl > 0;
+    s->fb_n = s->fb_up;
+    if (s->fb_up) s->fb_file[0] = 0;
+    for (int pass = 0; pass < 2; pass++) {
+        char last[640] = "";
+        for (int i = 0; i < s->nfiles && s->fb_n <= MAXFILES; i++) {
+            char vp[640];
+            vpath(s->files[i].label, vp, sizeof vp);
+            if (dl && (strncmp(vp, s->fb_dir, dl) || vp[dl] != '/')) continue;
+            char *r = vp + (dl ? dl + 1 : 0), *sl = strchr(r, '/');
+            if (pass == 1) { if (!sl) s->fb_file[s->fb_n++] = (short)i; continue; }
+            if (!sl) continue;
+            *sl = 0;
+            if (!strcmp(last, r)) continue;
+            snprintf(last, sizeof last, "%s", r);
+            int seen = 0;
+            for (int k = s->fb_up; k < s->fb_n && !seen; k++) {
+                char v2[640];
+                vpath(s->files[-1 - s->fb_file[k]].label, v2, sizeof v2);
+                size_t rl = strlen(r);
+                char *r2 = v2 + (dl ? dl + 1 : 0);
+                seen = !strncmp(r2, r, rl) && r2[rl] == '/';
+            }
+            if (!seen) s->fb_file[s->fb_n++] = (short)(-1 - i);
+        }
+    }
+}
+static void fb_follow(vader_t *s) {   /* the list opens the folder the chosen file is in */
+    int i = (int)s->g[G_FILE];
+    char vp[640] = "";
+    if (i >= 0 && i < s->nfiles) vpath(s->files[i].label, vp, sizeof vp);
+    char *sl = strrchr(vp, '/');
+    if (sl) *sl = 0; else vp[0] = 0;
+    if (strcmp(vp, s->fb_dir) || !s->fb_n) { snprintf(s->fb_dir, sizeof s->fb_dir, "%s", vp); s->g[G_FILE_SCROLL] = 0; mark(s, P_FILE_SCROLL); fb_build(s); }
+    pick_scroll_to(s, L_FILE);
+    pick_mark(s, L_FILE);
 }
 
 static void env_update(vader_t *s);
@@ -496,16 +613,19 @@ static void scan_dir(vader_t *s, const char *root, const char *rel, const char *
     struct dirent *e;
     while ((e = readdir(d)) && *cnt < MAXFILES) {
         if (e->d_name[0] == '.') continue;
-        char r2[512], full[1024];
+        char r2[560], full[1600];
         snprintf(r2, sizeof r2, "%s%s%s", rel, rel[0] ? "/" : "", e->d_name);
-        snprintf(full, sizeof full, "%s/%s", root, r2);
+        if (snprintf(full, sizeof full, "%s/%s", root, r2) >= 1023) continue;
         struct stat st;
         if (lstat(full, &st)) continue;   /* lstat: links are not followed */
         if (S_ISDIR(st.st_mode)) {
             if (depth < 2) scan_dir(s, root, r2, tag, depth + 1);
         } else if (S_ISREG(st.st_mode) && (g_scan_wav ? is_wav_file(e->d_name) : is_shape_file(e->d_name))) {
-            char label[600];
+            char label[830];
             snprintf(label, sizeof label, "%s%s", tag, r2);
+            int twice = 0;   /* 0.11.1: the examples are in the PC's Shapes folder and in the plugin: listed once */
+            if (!tag[0]) for (int i = 0; i < *cnt && !twice; i++) twice = !strcmp(arr[i].label, label);
+            if (twice) continue;
             arr[*cnt].path = strdup(full);
             arr[*cnt].label = strdup(label);
             (*cnt)++;
@@ -522,7 +642,63 @@ static void scan_dir(vader_t *s, const char *root, const char *rel, const char *
 #endif
 
 static void smp_sync_all(vader_t *s);
+/* 0.11.1: a saved name -> its place in a list, or -1: exactly as listed, or its full path (an old save), then the same without
+ * the drive's tag, then the file name alone (a preset made where the file is in another folder). Capitals don't matter, / and \ are one */
+static int same_name(const char *a, const char *b) {
+    for (;; a++, b++) {
+        int x = *a == '\\' ? '/' : *a, y = *b == '\\' ? '/' : *b;
+        if (x >= 'A' && x <= 'Z') x += 32;
+        if (y >= 'A' && y <= 'Z') y += 32;
+        if (x != y) return 0;
+        if (!x) return 1;
+    }
+}
+static int find_file(const shapefile_t *a, int n, const char *name) {
+    if (!name[0]) return -1;
+    for (int i = 0; i < n; i++) if (!strcmp(a[i].label, name) || !strcmp(a[i].path, name)) return i;
+    for (int i = 0; i < n; i++) if (same_name(untag(a[i].label), untag(name))) return i;
+    for (int i = 0; i < n; i++) if (same_name(leaf(a[i].label), leaf(name))) return i;
+    return -1;
+}
+static int is_abs(const char *p) { return p[0] == '/' || p[0] == '\\' || (p[0] && p[1] == ':'); }
+/* a corner's sample by name ("": none). Not here: the number is 0, so the corner plays its voice, and the name is kept */
+static void smp_by_name(vader_t *s, int c, const char *name) {
+    int i = find_file(s->wavs, s->nwavs, name);
+    char nm[600];
+    snprintf(nm, sizeof nm, "%s", i >= 0 ? s->wavs[i].label : is_abs(name) ? base_name(name) : name);
+    memcpy(s->smp_name[c], nm, sizeof nm);
+    s->smp_miss[c] = nm[0] && i < 0;
+    s->g[G_SMP_A + c] = (float)(i + 1);
+    mark(s, P_SMP_A + c);
+    pick_scroll_to(s, c);
+    pick_mark(s, c);
+}
+static void smp_by_number(vader_t *s, int c, int n) {
+    if (n < 0) n = 0;
+    if (n > s->nwavs) n = s->nwavs;   /* 0.10.7: no number past the last file */
+    s->g[G_SMP_A + c] = (float)n;
+    snprintf(s->smp_name[c], sizeof s->smp_name[c], "%s", n > 0 ? s->wavs[n - 1].label : "");
+    s->smp_miss[c] = 0;
+}
+static void file_by_name(vader_t *s, char kind, const char *name);
+static void scan_list(vader_t *s, const char *xs) {   /* folders separated by '|' */
+    char root[1024];
+    while (xs && *xs) {
+        const char *bar = strchr(xs, '|');
+        size_t n = bar ? (size_t)(bar - xs) : strlen(xs);
+        if (n > 0 && n < sizeof root) {
+            memcpy(root, xs, n);
+            root[n] = 0;
+            char tag[260];
+            snprintf(tag, sizeof tag, "[%.200s] ", base_name(root)[0] ? base_name(root) : root);
+            scan_dir(s, root, "", tag, 0);
+        }
+        xs = bar ? bar + 1 : NULL;
+    }
+}
 static void rescan(vader_t *s) {
+    char was[600] = "";
+    if ((int)s->g[G_FILE] < s->nfiles) snprintf(was, sizeof was, "%s", s->files[(int)s->g[G_FILE]].label);
     for (int i = 0; i < s->nfiles; i++) { free(s->files[i].path); free(s->files[i].label); }
     s->nfiles = 0;
     if (s->dir[0]) scan_dir(s, s->dir, "", "", 0);
@@ -536,6 +712,7 @@ static void rescan(vader_t *s) {
             xs = bar ? bar + 1 : NULL;
         }
     }
+    scan_list(s, s->extra_shapes);   /* 0.11.1: the folders added in the PC window */
     snprintf(root, sizeof root, "%s/VADER Shapes", VADER_SDCARD);
     scan_dir(s, root, "", "[CARD] ", 0);
     DIR *m = opendir(VADER_MEDIA);
@@ -574,6 +751,7 @@ static void rescan(vader_t *s) {
             xs = bar ? bar + 1 : NULL;
         }
     }
+    scan_list(s, s->extra_samples);
     snprintf(root, sizeof root, "%s/VADER Samples", VADER_SDCARD);
     scan_dir(s, root, "", "[CARD] ", 0);
     DIR *m2 = opendir(VADER_MEDIA);
@@ -592,7 +770,14 @@ static void rescan(vader_t *s) {
     qsort(s->wavs, (size_t)s->nwavs, sizeof(shapefile_t), cmp_nat);
     s->status[0] = 0;
     mark(s, P_FILE);
-    for (int c = 0; c < 4; c++) mark(s, P_SMP_A + c);
+    {   /* 0.11.1: the lists changed: every chosen file is looked up again by its name */
+        int i = find_file(s->files, s->nfiles, was);
+        s->g[G_FILE] = i > 0 ? (float)i : 0;
+        fb_build(s);
+        if (was[0]) fb_follow(s);   /* a new VADER's list opens at the top */
+        for (int c = 0; c < 4; c++) if (s->smp_name[c][0]) smp_by_name(s, c, s->smp_name[c]);
+        if (s->file_miss) { char nm[600]; memcpy(nm, s->file_name, sizeof nm); file_by_name(s, s->file_kind, nm); }
+    }
     smp_sync_all(s);
     pick_mark_all(s);   /* 0.10.3: the pick lists show the new folder */
 }
@@ -661,16 +846,16 @@ static int wav_load(const char *path, float **out, int *nout, float *sr) {
 static void *smp_worker(void *arg) {
     smp_t *sl = arg;
     for (;;) {
-        char w[600];
+        char w[1024];
         pthread_mutex_lock(&sl->lk);
-        if (!strcmp(sl->want, sl->path)) { sl->busy = 0; pthread_mutex_unlock(&sl->lk); return NULL; }
+        if (!strcmp(sl->want, sl->path)) { __atomic_store_n(&sl->busy, 0, __ATOMIC_RELEASE); pthread_mutex_unlock(&sl->lk); return NULL; }
         snprintf(w, sizeof w, "%s", sl->want);
         pthread_mutex_unlock(&sl->lk);
         float *d = NULL; int n = 0; float sr = 48000;
         if (w[0] && wav_load(w, &d, &n, &sr)) { d = NULL; n = 0; }
         int nx = 1 - sl->cur;
         free(sl->d[nx]);
-        sl->d[nx] = d; sl->n[nx] = n; sl->sr = sr;
+        sl->d[nx] = d; sl->n[nx] = n; sl->sr[nx] = sr;
         __atomic_store_n(&sl->cur, nx, __ATOMIC_RELEASE);
         pthread_mutex_lock(&sl->lk);
         snprintf(sl->path, sizeof sl->path, "%s", w);
@@ -714,7 +899,7 @@ static void smp_render(vader_t *s, voice_t *v, int c, float freq, float *out, in
     len = wl;
     double rate, p = v->sp[c];
     float fr = 440.0f * powf(2.0f, (s->g[G_SMP_ROOT_A + c] - 69.0f) / 12.0f);
-    if (mode == 0) rate = (double)sl->sr * INV_SR * freq / fr;
+    if (mode == 0) rate = (double)sl->sr[cu] * INV_SR * freq / fr;
     else rate = (double)len / ((double)mode * (4.0 * 60.0 / tempo_of(s)) / INV_SR) * (freq / fr);   /* in time at the root note, pitched by the keys */
     for (int i = 0; i < n; i++) {
         if (mode == 0 && p >= len - 1) { out[i] = 0; continue; }
@@ -772,31 +957,26 @@ static void collect_load(vader_t *s) {
         s->status[0] = 0;
         st = 0;
     }
-    if (st == 2 && s->load_img.ok) {
+    if (st == 2) {
         /* 0.10.7: a picture (PNG, JPG) is the IMAGE only: BRIGHT, HUE, COLOUR and DEPTH read it under the orbiter, and the
-         * orbit stays on the shape you have (before, the picture's outline also replaced the USER shape) */
-        s->img = s->load_img;
-        snprintf(s->img_file, sizeof s->img_file, "%s", s->load_name);
-        s->has_user = 0;   /* one loaded file: a picture or a shape, not both */
-        s->user_file[0] = 0;
-        s->upics = 0;
-        for (int t = 0; t < 2; t++) if ((int)T(t)[S_SHAPE] == SHAPE_USER) timbre_shape(s, t);
-        snprintf(s->status, sizeof s->status, "LOADED (IMAGE)");
-        s->shape_ver++;   /* the screens read the picture with the shape */
-        mark(s, P_SHAPE);
-    } else if (st == 2) {
-        s->user = s->load_buf;
-        s->has_user = 1;
-        s->img.ok = 0;   /* one loaded file: a shape or a picture, not both */
-        s->img_file[0] = 0;
-        s->shape_ver++;
-        s->upics = s->load_upics;
-        snprintf(s->user_file, sizeof s->user_file, "%s", s->load_name);
-        snprintf(s->status, sizeof s->status, "LOADED");
+         * orbit stays on the shape you have (before, the picture's outline also replaced the USER shape). 0.11.1: a preset saved
+         * by such an older version asks for the picture as its shape (run_select 2): it gets the outline and the picture */
+        int pic = s->load_img.ok, shape = !pic || s->run_select == 2;
+        s->img.ok = 0;   /* one loaded file: a shape or a picture */
+        if (pic) s->img = s->load_img;
+        s->has_user = shape;
+        if (shape) s->user = s->load_buf;
+        s->upics = shape ? s->load_upics : 0;
+        s->file_kind = shape ? 'u' : 'i';
+        s->file_miss = 0;
+        int fi = find_file(s->files, s->nfiles, s->load_name);
+        snprintf(s->file_name, sizeof s->file_name, "%s", fi >= 0 ? s->files[fi].label : base_name(s->load_name));
+        short_name(leaf(s->file_name), 24, s->status, sizeof s->status);
         for (int t = 0; t < 2; t++) {
-            if (t == edit(s) && s->run_select) T(t)[S_SHAPE] = SHAPE_USER;
-            if ((int)T(t)[S_SHAPE] == SHAPE_USER) timbre_shape(s, t);
+            if (t == edit(s) && s->run_select == 1 && !pic) T(t)[S_SHAPE] = SHAPE_USER;
+            if ((int)T(t)[S_SHAPE] == SHAPE_USER || (int)T(t)[S_SHAPE] == SHAPE_FIRST_MATH + 25) timbre_shape(s, t);   /* 0.11.2: the ones drawn from the file (every maths shape was built again, inside a block of sound) */
         }
+        s->shape_ver++;   /* the screens read the picture with the shape */
         mark(s, P_SHAPE);
     } else if (st == 3) {
         snprintf(s->status, sizeof s->status, "%s", s->load_err[0] ? s->load_err : "FAILED");
@@ -814,9 +994,42 @@ static void collect_load(vader_t *s) {
 
 static const shapefile_t *file_at(vader_t *s) {
     int i = (int)s->g[G_FILE];
-    if (s->nfiles <= 0) return NULL;
-    if (i >= s->nfiles) i = s->nfiles - 1;
-    return &s->files[i];
+    return i >= 0 && i < s->nfiles ? &s->files[i] : NULL;
+}
+static void file_unload(vader_t *s) {
+    if (s->has_user || s->img.ok) s->shape_ver++;
+    s->has_user = 0;
+    s->img.ok = 0;
+    s->upics = 0;
+    s->pending_load[0] = 0;
+    if (__atomic_load_n(&s->load_state, __ATOMIC_ACQUIRE) == 1) s->load_discard = 1;   /* one still loading is thrown away when it lands */
+    else __atomic_store_n(&s->load_state, 0, __ATOMIC_RELEASE);
+    s->file_name[0] = 0;
+    s->file_kind = 0;
+    s->file_miss = 0;
+    s->status[0] = 0;
+    mark(s, P_FILE);
+}
+/* 0.11.1: what a preset or project was saved with: kind 'u' the shape, 'i' the picture, 0 nothing. Whatever was loaded before
+ * goes; a file that isn't here is named (NOT FOUND) and kept for the next save, never replaced by another one */
+static void file_by_name(vader_t *s, char kind, const char *name) {
+    char nm[1024];
+    snprintf(nm, sizeof nm, "%s", name ? name : "");
+    if (!kind || !nm[0]) { file_unload(s); return; }
+    int i = find_file(s->files, s->nfiles, nm);
+    const char *path = i >= 0 ? s->files[i].path : is_abs(nm) && access(nm, R_OK) == 0 ? nm : NULL;
+    const char *label = i >= 0 ? s->files[i].label : is_abs(nm) ? base_name(nm) : nm;
+    if (i >= 0) { s->g[G_FILE] = (float)i; fb_follow(s); }
+    if (path && !s->file_miss && s->file_kind == kind && !strcmp(s->file_name, label) && (s->has_user || s->img.ok) &&
+        !__atomic_load_n(&s->load_state, __ATOMIC_ACQUIRE)) return;   /* it is the one loaded already */
+    file_unload(s);
+    snprintf(s->file_name, sizeof s->file_name, "%s", label);
+    s->file_kind = kind;
+    if (path) { s->load_select = kind == 'u' ? 2 : 0; start_load(s, path); return; }
+    s->file_miss = 1;
+    char q[64];
+    short_name(leaf(label), 22, q, sizeof q);
+    snprintf(s->status, sizeof s->status, "NOT FOUND: %s", q);
 }
 
 static void release_all(vader_t *s);
@@ -893,7 +1106,15 @@ static const preset_t PRESETS[] = {
      {{"smp_a", 51}, {"smp_b", 52}, {"smp_c", 54}, {"smp_d", 27}, {"smp_len_a", 4}, {"smp_len_b", 2}, {"smp_len_c", 4},
       {"smp_len_d", 2}, {"mix_rev", 0.5f}, {"mix_dly", 0.3f}, END}},
 };
-#define NPRESET ((int)(sizeof PRESETS / sizeof PRESETS[0]))
+#define NOWN ((int)(sizeof PRESETS / sizeof PRESETS[0]))
+#include "presets_sk.h"   /* 0.11.0: the SunsKiefer presets, after VADER's own */
+#define NPRESET (NOWN + NSK)
+static int preset_count(void) { return NPRESET; }
+static const char *preset_name(int i) {
+    i = i < 0 ? 0 : i >= NPRESET ? NPRESET - 1 : i;
+    return i < NOWN ? PRESETS[i].name : SK_PRESETS[i - NOWN].name;
+}
+static void drone_apply(vader_t *s);
 
 static void apply_kv(vader_t *s, int t, const kv_t *kv) {
     for (; kv->key; kv++) {
@@ -911,6 +1132,18 @@ static void apply_kv(vader_t *s, int t, const kv_t *kv) {
 static void all_dirty(vader_t *s) {
     for (int p = 0; p < NP; p++)
         if (VP[p].kind != K_POPUP && VP[p].kind != K_TRIG && !is_screen(p)) s->dirty[p] = 1;
+}
+
+/* 0.11.2: a new preset reports the values that are different, not all of them (560 calls in one block of sound, or 2900 from the
+ * MPC's own preset menu, froze its screen for seconds). What the host was not told yet stays marked */
+static void shown_take(vader_t *s) {
+    for (int p = 0; p < NP; p++) s->was[p] = VP[p].kind == K_SND ? T(edit(s))[VP[p].slot] : VP[p].kind == K_GLOB ? s->g[VP[p].slot] : 0;
+}
+static void shown_dirty(vader_t *s) {
+    for (int p = 0; p < NP; p++) {
+        if (VP[p].kind == K_POPUP || VP[p].kind == K_TRIG || is_screen(p)) continue;
+        if (VP[p].kind == K_SND ? T(edit(s))[VP[p].slot] != s->was[p] : VP[p].kind == K_GLOB ? s->g[VP[p].slot] != s->was[p] : 1) s->dirty[p] = 1;
+    }
 }
 
 /* MPC shows every screen piece empty (a fresh instance, or one whose state was just set): report what was lit so
@@ -933,29 +1166,61 @@ static void screen_forget(vader_t *s) {
     s->sent_ball_o = s->sent_ball_p = 0xff;
 }
 
+static void all_off(vader_t *s, int hard);
+/* 0.11.1: a new sound starts from silence: every note stops, the delay (HOLD too), chorus and reverb are emptied */
+static void sound_cut(vader_t *s) {
+    release_all(s);
+    all_off(s, 1);
+    s->cut = 1;
+}
 static void load_preset(vader_t *s, int n) {
     if (n < 0 || n >= NPRESET) return;
-    release_all(s);   /* nothing keeps sounding from the sound before */
-    const preset_t *P = &PRESETS[n];
+    shown_take(s);
+    sound_cut(s);   /* nothing keeps sounding from the sound before: 0.11.1: at once, the effects' tails with it */
     /* keep how the instance is being used: what's edited, the screen, the file */
-    float keep[] = {s->g[G_TIMBRE], s->g[G_CORNER], s->g[G_ALT], s->g[G_MOTION], s->g[G_FILE], s->g[G_VOICES], s->g[G_QR_SHOW]};
+    float keep[] = {s->g[G_TIMBRE], s->g[G_CORNER], s->g[G_ALT], s->g[G_MOTION], s->g[G_FILE], s->g[G_VOICES], s->g[G_QR_SHOW], s->g[G_FILE_SCROLL], s->g[G_PRE_SCROLL], s->g[G_USER_SLOT]};
     memcpy(s->g, GLOB_DEF, sizeof s->g);
     s->g[G_TIMBRE] = keep[0]; s->g[G_CORNER] = keep[1]; s->g[G_ALT] = keep[2]; s->g[G_MOTION] = keep[3];
     s->g[G_FILE] = keep[4]; s->g[G_VOICES] = keep[5]; s->g[G_QR_SHOW] = keep[6];
+    s->g[G_FILE_SCROLL] = keep[7]; s->g[G_PRE_SCROLL] = keep[8]; s->g[G_USER_SLOT] = keep[9];
     mv_defaults(s);
     memset(s->sim, 0, sizeof s->sim);
     s->ndrone = 0;
     s->self_next = -1;
     memcpy(T(0), SND_DEF, sizeof(float) * NSND);
-    apply_kv(s, 0, P->a);
-    memcpy(T(1), T(0), sizeof(float) * NSND);
-    apply_kv(s, 1, P->b);
-    apply_kv(s, 0, P->g);   /* the globals (K_GLOB entries only) */
+    if (n < NOWN) {
+        const preset_t *P = &PRESETS[n];
+        apply_kv(s, 0, P->a);
+        memcpy(T(1), T(0), sizeof(float) * NSND);
+        apply_kv(s, 1, P->b);
+        apply_kv(s, 0, P->g);   /* the globals (K_GLOB entries only) */
+        for (int c = 0; c < 4; c++) {   /* 0.11.1: its samples are "vader N.wav", wherever they stand in the list */
+            char nm[32] = "";
+            if (s->g[G_SMP_A + c] >= 1) snprintf(nm, sizeof nm, "vader %d.wav", (int)s->g[G_SMP_A + c]);
+            smp_by_name(s, c, nm);
+        }
+        file_by_name(s, 0, "");
+    } else {   /* 0.11.0: a saved sound: what differs from the defaults */
+        const skpreset_t *P = &SK_PRESETS[n - NOWN];
+        s->g[G_TIMBRE] = s->g[G_VOICES] = 0;   /* 0.11.2: it opens on the timbre it was made on, with its own voice count */
+        memcpy(T(1), SND_DEF, sizeof(float) * NSND);
+        for (int i = 0; i < P->nkv; i++) {
+            const skv_t *k = &P->kv[i];
+            if (k->tag == 2) s->g[k->slot] = k->v; else T(k->tag)[k->slot] = k->v;
+        }
+        for (int i = 0; i < P->nmv; i++) s->mv[P->mv[i].t][P->mv[i].m][P->mv[i].l][P->mv[i].i] = P->mv[i].v;
+        for (int c = 0; c < 4; c++) smp_by_name(s, c, P->smp[c] ? P->smp[c] : "");
+        file_by_name(s, P->how, P->file);   /* its shape or picture, or none */
+    }
     smp_sync_all(s);
     s->g[G_PRESET] = (float)n;
     s->preset = n;
-    for (int t = 0; t < 2; t++) timbre_shape(s, t);
-    all_dirty(s);
+    for (int t = 0; t < 2; t++) { timbre_shape(s, t); if (n >= NOWN) mode_load(s, t, 1); }
+    if (n >= NOWN) drone_apply(s);
+    shown_dirty(s);
+    pick_scroll_to(s, L_PRE);
+    pick_mark(s, L_PRE);
+    s->mir_full = 1;   /* PLUG: both timbres changed */
 }
 
 /* ------------------------------------------------------------------------------------------------ voices */
@@ -1576,7 +1841,7 @@ static void voice_render(vader_t *s, voice_t *v, float *L, float *R, int n, floa
     float sh_lvl = P[S_SHAPE_OSC], sh_inc = base * INV_SR, sh_lp = clampf(base * 40 * INV_SR * TWO_PI, 0.05f, 1);
     float amp = (1 - P[S_VELOCITY] * (1 - v->vel)) * P[S_T_VOLUME] * 0.6f * (1 - trem) * im_lvl;
     float gl = sqrtf(0.5f * (1 - v->pan)), gr = sqrtf(0.5f * (1 + v->pan));
-    static float ebuf[4][128];
+    float ebuf[4][128];   /* 0.11.1: its own (two VADERs on two of a computer's cores shared one) */
     int eng_on[4] = {0, 0, 0, 0};
     for (int c = 0; c < 4; c++) {
         int ei = (int)P[S_A_ENG + c * 5];
@@ -1586,7 +1851,8 @@ static void voice_render(vader_t *s, voice_t *v, float *L, float *R, int n, floa
         int smp_sel = (int)s->g[G_SMP_A + c] > 0 && (int)s->g[G_SMP_LEN_A + c] != SMP_MODE_OFF;
         if (smp_sel && on[c]) {
             eng_on[c] = 1;   /* a sample: through the corner's filter like a voice */
-            if (s->smp[c].n[__atomic_load_n(&s->smp[c].cur, __ATOMIC_ACQUIRE)] > 1) smp_render(s, v, c, cfreq, ebuf[c], n, P);
+            /* 0.11.2: while its file loads it is silent and waits at its start: the sound before's sample used to play on till then */
+            if (!__atomic_load_n(&s->smp[c].busy, __ATOMIC_ACQUIRE) && s->smp[c].n[__atomic_load_n(&s->smp[c].cur, __ATOMIC_ACQUIRE)] > 1) smp_render(s, v, c, cfreq, ebuf[c], n, P);
             else memset(ebuf[c], 0, sizeof(float) * (size_t)n);
         } else if (ei > 0 && on[c]) {
             eng_on[c] = 1;
@@ -1876,12 +2142,16 @@ static void value_text(vader_t *s, int p, float v, char *buf, int len) {
     if (q->nopts) { int i = (int)v; snprintf(buf, (size_t)len, "%s", q->opts[i < 0 ? 0 : i >= q->nopts ? q->nopts - 1 : i]); return; }
     if (p == P_FILE) {
         const shapefile_t *f = file_at(s);
-        snprintf(buf, (size_t)len, "%s", s->status[0] ? s->status : f ? f->label : "NO SHAPE FILES FOUND");
+        if (s->status[0] || !f) snprintf(buf, (size_t)len, "%s", s->status[0] ? s->status : "NO FILES FOUND");
+        else short_name(leaf(f->label), 24, buf, (size_t)len);
         return;
     }
     if (p >= P_SMP_A && p <= P_SMP_D) {
         int i = (int)lroundf(v) - 1;
-        snprintf(buf, (size_t)len, "%s", i < 0 ? "OFF" : i < s->nwavs ? s->wavs[i].label : "NOT FOUND");
+        int c = p - P_SMP_A;
+        if (i < 0 && s->smp_miss[c]) { char q2[64]; short_name(leaf(s->smp_name[c]), 18, q2, sizeof q2); snprintf(buf, (size_t)len, "NOT FOUND: %s", q2); }
+        else if (i >= 0 && i < s->nwavs) short_name(leaf(s->wavs[i].label), 26, buf, (size_t)len);
+        else snprintf(buf, (size_t)len, "OFF");
         return;
     }
     if (p == P_USER_SLOT) {
@@ -1889,8 +2159,15 @@ static void value_text(vader_t *s, int p, float v, char *buf, int len) {
         snprintf(buf, (size_t)len, "USER %03d   %s", n, s->ustatus[0] ? s->ustatus : user_saved(s, n) ? "saved" : "empty");
         return;
     }
-    if (p == P_PRESET) { int i = (int)v; snprintf(buf, (size_t)len, "%s", PRESETS[i < 0 ? 0 : i >= NPRESET ? NPRESET - 1 : i].name); return; }
+    if (p == P_PRESET) { snprintf(buf, (size_t)len, "%s", preset_name((int)v)); return; }
     if (q->isint) { snprintf(buf, (size_t)len, "%s%d", (q->min < 0 && v > 0) ? "+" : "", (int)lroundf(v)); return; }
+    if (q->kind == K_SND && q->slot >= S_A_ENG && q->slot <= S_D_V4 && (q->slot - S_A_ENG) % 5) {   /* 0.11.0: a PRO voice's TYPE, WAVE ... by name */
+        int off = q->slot - S_A_ENG, ei = (int)T(edit(s))[S_A_ENG + off / 5 * 5];
+        if (ei > 0 && ENG_ZID[ei - 1] >= ENG_PRO_VCO) {
+            int sl = ENG_SL[ei - 1][off % 5 - 1];
+            if (ENG_DEFS[ENG_ZID[ei - 1]].steps[sl]) { eng_value_text(ENG_ZID[ei - 1], sl, v, buf, len, 1); return; }
+        }
+    }
     snprintf(buf, (size_t)len, "%s%d", (q->min < 0 && v > 0.004f) ? "+" : "", (int)lroundf(v * 100));
 }
 
@@ -1928,6 +2205,7 @@ static void *create(const char *data_dir) {
     if (!s->fx) { free(s); return NULL; }
     s->mir_origin = 0xff;
     s->mir_tmp = malloc(MIR_STATE_MAX);
+    s->pub = calloc(1, sizeof *s->pub);
     for (int c = 0; c < 4; c++) pthread_mutex_init(&s->smp[c].lk, NULL);
     if (data_dir) {
         snprintf(s->dir, sizeof s->dir, "%s", data_dir);
@@ -1973,7 +2251,8 @@ static void *create(const char *data_dir) {
     screen_update(s, 1);
     env_update(s);
     overlay_start(&s->ovl, s->base_dir);   /* 0.5.0: the live screen: only with overlay.on in the plugin folder */
-    if (s->base_dir[0] || getenv("VADER_WEB")) web_start(&s->web, &s->ovl, s->dir);   /* 0.6.0: the companion screen */
+    if ((s->base_dir[0] && !DESKTOP_BUILD) || getenv("VADER_WEB")) web_start(&s->web, &s->ovl, s->dir);   /* 0.6.0: the companion screen */
+    overlay_page_open(s->web.started ? s->base_dir : "");
     snprintf(s->web_text, sizeof s->web_text, "%s", s->web.started ? "STARTING" : "OFF");
     return s;
 }
@@ -1982,8 +2261,12 @@ static void destroy(void *p) {
     vader_t *s = p;
     if (!s) return;
     web_stop(&s->web);
+    overlay_page_close();
     overlay_stop(&s->ovl);
     free(s->mir_tmp);
+    free(s->pub);
+    free(s->extra_shapes);
+    free(s->extra_samples);
     if (s->loader_joinable) pthread_join(s->loader, NULL);
     for (int c = 0; c < 4; c++) {
         pthread_mutex_lock(&s->smp[c].lk); s->smp[c].want[0] = 0; strcpy(s->smp[c].path, "\x01"); pthread_mutex_unlock(&s->smp[c].lk);
@@ -2060,7 +2343,7 @@ static void restore_state(vader_t *s, const char *val) {   /* restore (the wrapp
         memcpy(T(1), SND_DEF, sizeof(float) * NSND);
         char line[1100];
         const char *q = val;
-        char user[1024] = "", image[1024] = "";
+        char fname[1024] = "", smp[4][600] = {"", "", "", ""}, fkind = 0;
         int has_cenv = 0;
         mv_defaults(s);
         while (*q) {
@@ -2071,8 +2354,13 @@ static void restore_state(vader_t *s, const char *val) {   /* restore (the wrapp
             if (*q == '\n') q++;
             char k[96];
             float v;
-            if (!strncmp(line, "user ", 5)) { snprintf(user, sizeof user, "%s", line + 5); continue; }
-            if (!strncmp(line, "image ", 6)) { snprintf(image, sizeof image, "%s", line + 6); continue; }   /* 0.10.7 */
+            if (n > 0 && line[n - 1] == '\r') line[n - 1] = 0;
+            if (!strncmp(line, "user ", 5)) { snprintf(fname, sizeof fname, "%s", line + 5); fkind = 'u'; continue; }
+            if (!strncmp(line, "image ", 6)) { snprintf(fname, sizeof fname, "%s", line + 6); fkind = 'i'; continue; }   /* 0.10.7 */
+            if (!strncmp(line, "sample ", 7) && line[7] >= 'a' && line[7] <= 'd' && line[8] == ' ') {   /* 0.11.1 */
+                snprintf(smp[line[7] - 'a'], sizeof smp[0], "%s", line + 9);
+                continue;
+            }
             if (line[0] == 'v') {
                 int vt, vm, vl, vi;
                 float vv;
@@ -2094,20 +2382,20 @@ static void restore_state(vader_t *s, const char *val) {   /* restore (the wrapp
             for (int t = 0; t < 2; t++)
                 for (int k = S_ATTACK; k <= S_RELEASE; k++)
                     for (int c = 0; c < 4; c++) s->snd[t][env_slot_of(k, c)] = s->snd[t][k];
-        /* 0.10.7: a saved preset or project comes back exactly as saved: its shape file or its picture, or none. A file
-         * still loading from before is thrown away when it lands, and the saved file loads after it */
-        s->has_user = 0;
-        s->user_file[0] = 0;
-        s->img.ok = 0;
-        s->img_file[0] = 0;
-        s->pending_load[0] = 0;
-        if (__atomic_load_n(&s->load_state, __ATOMIC_ACQUIRE) == 1) s->load_discard = 1;
-        s->load_select = 0;
-        if (user[0]) start_load(s, user);     /* the shape file again, by name */
-        if (image[0]) start_load(s, image);   /* the picture again (a save holds one or the other) */
+        /* 0.10.7: a saved preset or project comes back exactly as saved: its shape file or its picture, or none.
+         * 0.11.1: its samples too, by name. A save from before has only their numbers: places in the list as it was */
+        for (int c = 0; c < 4; c++) {
+            int k = (int)s->g[G_SMP_A + c];
+            smp_by_name(s, c, smp[c][0] ? smp[c] : k > 0 && k <= s->nwavs ? s->wavs[k - 1].label : "");   /* a number past the last file: the corner's voice, as when it was saved */
+        }
+        if (s->g[G_FILE] >= s->nfiles) s->g[G_FILE] = s->nfiles > 0 ? (float)(s->nfiles - 1) : 0;
+        file_by_name(s, fkind, fname);
+        fb_follow(s);
+        s->preset = (int)clampf(s->g[G_PRESET], 0, NPRESET - 1);   /* 0.11.1: the number is known, so a host that sends it again doesn't reload that preset */
+        s->g[G_PRESET] = (float)s->preset;
+        pick_scroll_to(s, L_PRE);
+        sound_cut(s);
         for (int t = 0; t < 2; t++) { timbre_shape(s, t); mode_load(s, t, 1); }
-        release_all(s);
-        all_off(s, 1);
         s->ndrone = 0;
         s->self_next = -1;
         drone_apply(s);
@@ -2165,10 +2453,38 @@ static void load_user(vader_t *s) {
     float keep_slot = s->g[G_USER_SLOT], keep_file = s->g[G_FILE], keep_qr = s->g[G_QR_SHOW];
     restore_state(s, buf);
     s->g[G_USER_SLOT] = keep_slot;
-    s->g[G_FILE] = keep_file;
+    if (!s->file_kind || s->file_miss) { s->g[G_FILE] = keep_file; fb_follow(s); }
     s->g[G_QR_SHOW] = keep_qr;
     free(buf);
     snprintf(s->ustatus, sizeof s->ustatus, "LOADED");
+}
+
+/* 0.11.1: a row of the FILE list tapped: BACK, a folder (opens), a file (loads) */
+static void file_pick(vader_t *s, int e) {
+    if (e < 0 || e >= s->fb_n) return;
+    int f = s->fb_file[e];
+    if (e < s->fb_up || f < 0) {
+        char vp[640];
+        if (e < s->fb_up) {
+            char *sl = strrchr(s->fb_dir, '/');
+            if (sl) *sl = 0; else s->fb_dir[0] = 0;
+        } else {
+            vpath(s->files[-1 - f].label, vp, sizeof vp);
+            size_t dl = strlen(s->fb_dir);
+            char *sl = strchr(vp + (dl ? dl + 1 : 0), '/');
+            if (sl) *sl = 0;
+            snprintf(s->fb_dir, sizeof s->fb_dir, "%s", vp);
+        }
+        fb_build(s);
+        s->g[G_FILE_SCROLL] = 0;
+        mark(s, P_FILE_SCROLL);
+    } else {
+        s->g[G_FILE] = (float)f;
+        mark(s, P_FILE);
+        s->load_select = 1;
+        start_load(s, s->files[f].path);
+    }
+    pick_mark(s, L_FILE);
 }
 
 static void set_param(void *p, const char *key, const char *val) {
@@ -2190,6 +2506,25 @@ static void set_param(void *p, const char *key, const char *val) {
         restore_state(s, val);
         return;
     }
+    /* 0.11.1: for the PC plugin: files by name (from a plugged Force), the added folders, the screen sharing */
+    if (!strcmp(key, "smp_name")) { if (val[0] >= 'a' && val[0] <= 'd' && val[1] == ' ') { smp_by_name(s, val[0] - 'a', val + 2); smp_request(s, val[0] - 'a'); } return; }
+    if (!strcmp(key, "file_name")) { file_by_name(s, val[0] == 'u' || val[0] == 'i' ? val[0] : 0, val[0] && val[1] == ' ' ? val + 2 : ""); return; }
+    if (!strcmp(key, "extra_folders")) {
+        free(s->extra_shapes);
+        free(s->extra_samples);
+        s->extra_shapes = strdup(val);
+        s->extra_samples = strdup(val);
+        rescan(s);
+        return;
+    }
+    if (!strcmp(key, "load_path")) {   /* a file picked in the PC window's file dialog */
+        int fi = find_file(s->files, s->nfiles, val);
+        if (fi >= 0) { s->g[G_FILE] = (float)fi; fb_follow(s); }
+        s->load_select = 1;
+        start_load(s, val);
+        return;
+    }
+    if (!strcmp(key, "share")) { if (!s->web.started) web_start(&s->web, &s->ovl, s->dir); return; }
     int i = find(key);
     if (i < 0) return;
     const vp_t *q = &VP[i];
@@ -2243,18 +2578,25 @@ static void set_param(void *p, const char *key, const char *val) {
         if (q->slot == G_TIMBRE) { mark_sound(s); s->shape_wait = 0; env_update(s); }
         if (q->slot == G_CORNER) mark_corner_view(s);
         if (q->slot == G_VOICES) all_off(s, 1);
-        if (q->slot == G_FILE) s->status[0] = 0;
+        if (q->slot == G_FILE) {
+            if (s->nfiles > 0 && v >= s->nfiles) { v = (float)(s->nfiles - 1); s->g[G_FILE] = v; mark(s, i); }   /* no number past the last file */
+            s->status[0] = 0;
+            fb_follow(s);
+        }
         if (q->slot >= G_SMP_ST && q->slot <= G_SMP_LN) {
             int cc = (int)s->g[G_CORNER];
             for (int k = 0; k < 4; k++)
                 if (cc > 3 || cc == k) { T(t)[S_A_SSTART + k * 3 + (q->slot - G_SMP_ST)] = v; mark(s, SND_P[S_A_SSTART + k * 3 + (q->slot - G_SMP_ST)]); }
         }
         if (q->slot >= G_SMP_A && q->slot <= G_SMP_D) {
-            if (s->nwavs > 0 && v > (float)s->nwavs) { s->g[q->slot] = (float)s->nwavs; mark(s, i); }   /* 0.10.7: no number past the last file */
+            smp_by_number(s, q->slot - G_SMP_A, (int)v);
+            if (s->g[q->slot] != v) { v = s->g[q->slot]; mark(s, i); }
             smp_request(s, q->slot - G_SMP_A);
             pick_scroll_to(s, q->slot - G_SMP_A); pick_mark(s, q->slot - G_SMP_A);   /* 0.10.3: the list follows */
         }
         if (q->slot >= G_SMP_SCROLL_A && q->slot <= G_SMP_SCROLL_D) pick_mark(s, q->slot - G_SMP_SCROLL_A);
+        if (q->slot == G_FILE_SCROLL) pick_mark(s, L_FILE);
+        if (q->slot == G_PRE_SCROLL) pick_mark(s, L_PRE);
         if (q->slot == G_USER_SLOT) s->ustatus[0] = 0;
         if (q->slot == G_ARP_ON && !(int)v) { s->nheld = 0; arp_release(s); }
         if (q->slot == G_MOTION) s->shape_wait = 0;
@@ -2268,7 +2610,7 @@ static void set_param(void *p, const char *key, const char *val) {
                 const shapefile_t *f = file_at(s);
                 s->load_select = 1;
                 if (f) start_load(s, f->path);
-                else snprintf(s->status, sizeof s->status, "NO SHAPE FILES FOUND");
+                else snprintf(s->status, sizeof s->status, "NO FILES FOUND");
                 mark(s, P_FILE);
             }
             else if (i == P_WARP_RESET) {
@@ -2280,25 +2622,30 @@ static void set_param(void *p, const char *key, const char *val) {
             else if (i == P_RESCAN) { rescan(s); memset(s->uknown, 0, sizeof s->uknown); pick_mark_all(s); }
             else if (i >= P_SMP_PICK_A0 && i < P_SMP_PICK_A0 + 4 * PICK_ROWS) {   /* 0.10.3: a row of a corner's pick list */
                 int c = (i - P_SMP_PICK_A0) / PICK_ROWS, e = pick_offset(s, c) + (i - P_SMP_PICK_A0) % PICK_ROWS;
-                if (e <= s->nwavs) { s->g[G_SMP_A + c] = (float)e; mark(s, P_SMP_A + c); smp_request(s, c); pick_mark(s, c); }
+                if (e <= s->nwavs) { smp_by_number(s, c, e); mark(s, P_SMP_A + c); smp_request(s, c); pick_mark(s, c); }
             }
             else if (i >= P_SMP_UP_A && i <= P_SMP_DN_D) {   /* the list's arrows: one row */
-                int c = (i - P_SMP_UP_A) % 4, dir = i >= P_SMP_DN_A ? 1 : -1;
-                int span = s->nwavs + 1 - PICK_ROWS;
-                if (span > 0) {
-                    int off = pick_offset(s, c) + dir;
-                    if (off < 0) off = 0;
-                    if (off > span) off = span;
-                    s->g[G_SMP_SCROLL_A + c] = 100.0f * off / span;
-                    mark(s, P_SMP_SCROLL_A + c); pick_mark(s, c);
-                }
+                int c = (i - P_SMP_UP_A) % 4;
+                pick_scroll_by(s, c, i >= P_SMP_DN_A ? 1 : -1);
+                pick_mark(s, c);
             }
+            else if (i == P_FILE_UP || i == P_FILE_DN) { pick_scroll_by(s, L_FILE, i == P_FILE_UP ? -1 : 1); pick_mark(s, L_FILE); }
+            else if (i == P_PRE_UP || i == P_PRE_DN) { pick_scroll_by(s, L_PRE, i == P_PRE_UP ? -1 : 1); pick_mark(s, L_PRE); }
+            else if (i >= P_PRE_PICK_0 && i < P_PRE_PICK_0 + PICK_ROWS) { int e = pick_offset(s, L_PRE) + i - P_PRE_PICK_0; if (e < NPRESET) load_preset(s, e); }
+            else if (i == P_PRESET_AGAIN) load_preset(s, s->preset);
+            else if (i >= P_FILE_PICK_0 && i < P_FILE_PICK_0 + PICK_ROWS) file_pick(s, pick_offset(s, L_FILE) + i - P_FILE_PICK_0);
             else if (i == P_SAVE_USER) { save_user(s); mark(s, P_USER_SLOT); }
             else if (i == P_LOAD_USER) { load_user(s); mark(s, P_USER_SLOT); }
         }
         break;
     default:
         return;
+    }
+    if (q->kind == K_TRIG && i != P_TAP) {   /* 0.11.1: a list's row says what was picked; its arrows say nothing */
+        if (i >= P_SMP_PICK_A0 && i < P_SMP_PICK_A0 + 4 * PICK_ROWS) { int c = (i - P_SMP_PICK_A0) / PICK_ROWS; set_readout(s, P_SMP_A + c, s->g[G_SMP_A + c]); return; }
+        if (i >= P_FILE_PICK_0 && i < P_FILE_PICK_0 + PICK_ROWS) { set_readout(s, P_FILE, s->g[G_FILE]); return; }
+        if ((i >= P_PRE_PICK_0 && i < P_PRE_PICK_0 + PICK_ROWS) || i == P_PRESET_AGAIN) { set_readout(s, P_PRESET, s->g[G_PRESET]); return; }
+        if ((i >= P_SMP_UP_A && i <= P_SMP_DN_D) || i == P_FILE_UP || i == P_FILE_DN || i == P_PRE_UP || i == P_PRE_DN) return;
     }
     set_readout(s, i, q->kind == K_FRONT ? front_value(s, q->slot) : v);
     if (q->kind == K_SND || q->kind == K_GLOB) { if (!s->mdirty[i]) { s->mdirty[i] = 1; s->morig[i] = s->mir_origin; } else if (s->morig[i] != s->mir_origin) s->morig[i] = 0xff; }
@@ -2325,8 +2672,9 @@ static int state_text(vader_t *s, char *buf, int len) {
                 for (int i = 0; i < 8; i++)
                     if (fabsf(s->mv[t][m][l][i] - 0.5f) > 1e-6f && n < len)
                         n += snprintf(buf + n, (size_t)(len - n), "v%d %d %d %d %.5g\n", t, m, l, i, s->mv[t][m][l][i]);
-    if (s->has_user && n < len) n += snprintf(buf + n, (size_t)(len - n), "user %s\n", s->user_file);
-    if (s->img.ok && s->img_file[0] && n < len) n += snprintf(buf + n, (size_t)(len - n), "image %s\n", s->img_file);   /* 0.10.7 */
+    if (s->file_kind && n < len) n += snprintf(buf + n, (size_t)(len - n), "%s %s\n", s->file_kind == 'u' ? "user" : "image", s->file_name);
+    for (int c = 0; c < 4; c++)   /* 0.11.1: by name (older versions read the numbers and pass over these lines) */
+        if (s->smp_name[c][0] && n < len) n += snprintf(buf + n, (size_t)(len - n), "sample %c %s\n", 'a' + c, s->smp_name[c]);
     return n + 1;   /* with its NUL: the wrapper asks again with a bigger buffer when this is larger */
 }
 
@@ -2349,6 +2697,7 @@ static int get_param(void *p, const char *key, char *buf, int len) {
             if (q->slot >= 10 && q->slot < 26) { char nm[32]; cn_name(s, edit(s), (q->slot - 10) / 4, (q->slot - 10) % 4, nm, sizeof nm); return snprintf(buf, (size_t)len, "%s", nm) + 1; }
             if (q->slot == 26) return snprintf(buf, (size_t)len, "%s", s->cpu_text) + 1;
             if (q->slot >= 30 && q->slot < 30 + 4 * PICK_ROWS) { pick_row_text(s, (q->slot - 30) / PICK_ROWS, (q->slot - 30) % PICK_ROWS, buf, len); return (int)strlen(buf) + 1; }
+            if (q->slot >= 100 && q->slot < 100 + 2 * PICK_ROWS) { pick_row_text(s, L_FILE + (q->slot - 100) / PICK_ROWS, (q->slot - 100) % PICK_ROWS, buf, len); return (int)strlen(buf) + 1; }
             if (q->slot >= 2 && q->slot < 10) { char nm[32]; mk_name(s, edit(s), q->slot - 2, nm, sizeof nm); return snprintf(buf, (size_t)len, "%s", nm) + 1; }
             return snprintf(buf, (size_t)len, "%s", i == P_WEB_URL ? s->web_text : s->readout);
         case K_DISP:
@@ -2380,11 +2729,18 @@ static int get_param(void *p, const char *key, char *buf, int len) {
         collect_load(s);
         int n = 0, budget = SCREEN_BUDGET;
         buf[0] = 0;
-        for (int k = 0; k < NP && n < len - 8; k++)
+        /* 0.11.2: these too at most VALUE_BUDGET a poll, the preset and what decides the view first, then in the pages' order */
+#define VALUE_BUDGET 12
+        static const int FIRST[] = {P_PRESET, P_TIMBRE, P_SHAPE, P_FILE};
+        int vb = VALUE_BUDGET;
+        for (int j = -(int)(sizeof FIRST / sizeof *FIRST); j < NP && vb > 0 && n < len - 8; j++) {
+            int k = j < 0 ? FIRST[j + (int)(sizeof FIRST / sizeof *FIRST)] : j;
             if (s->dirty[k] && !is_screen(k)) {
                 s->dirty[k] = 0;
+                vb--;
                 n += snprintf(buf + n, (size_t)(len - n), "%d ", k);
             }
+        }
         /* the screen, SCREEN_BUDGET pieces a poll (0.4.5: about 250 a second at most; MPC answers each with a redraw
          * on its message thread, and more than that crackled the audio): the balls first (they move every frame), then
          * the light trail's tiles, then the bars, meters and envelope, then the shape's and the orbit line's tiles in
@@ -2460,7 +2816,7 @@ static int get_param(void *p, const char *key, char *buf, int len) {
     if (!strncmp(key, "preset:", 7)) {
         int n = atoi(key + 7);
         if (n < 0 || n >= NPRESET) return 0;
-        return snprintf(buf, (size_t)len, "%s", PRESETS[n].name) + 1;
+        return snprintf(buf, (size_t)len, "%s", preset_name(n)) + 1;
     }
     return 0;
 }
@@ -2476,6 +2832,7 @@ static void mirror_tick(vader_t *s) {
     for (int i = 0; i < n; i++) {
         const mir_msg_t *m = &in[i];
         if (m->type == 3) { s->mir_full = 1; continue; }
+        if (m->type == 4) { overlay_page_ask((int)m->idx); continue; }   /* 0.11.2: a page opened on the desktop */
         if (m->idx >= NP) continue;
         const vp_t *q = &VP[m->idx];
         if (m->type == 1 && (q->kind == K_SND || q->kind == K_GLOB || q->kind == K_FRONT)) {
@@ -2520,6 +2877,24 @@ static void mirror_tick(vader_t *s) {
     }
 }
 
+/* 0.11.1: PLUG: what the lists and the file fields say goes to the desktop as text: the desktop shows this device's files */
+static void mirror_texts(vader_t *s) {
+    char b[700];
+    for (int l = 0; l <= L_PRE; l++)
+        for (int i = 0; i < PICK_ROWS; i++) { pick_row_text(s, l, i, b, sizeof b); web_mirror_txt(&s->web, l * PICK_ROWS + i, b); }
+    for (int c = 0; c < 4; c++) {
+        web_mirror_txt(&s->web, MIR_TXT_SMP + c, s->smp_name[c]);
+        value_text(s, P_SMP_A + c, s->g[G_SMP_A + c], b, sizeof b);
+        web_mirror_txt(&s->web, MIR_TXT_SMPV + c, b);
+    }
+    snprintf(b, sizeof b, "%c %s", s->file_kind ? s->file_kind : '-', s->file_name);
+    web_mirror_txt(&s->web, MIR_TXT_FILE, b);
+    value_text(s, P_FILE, s->g[G_FILE], b, sizeof b);
+    web_mirror_txt(&s->web, MIR_TXT_FILEV, b);
+    value_text(s, P_USER_SLOT, s->g[G_USER_SLOT], b, sizeof b);
+    web_mirror_txt(&s->web, MIR_TXT_SLOT, b);
+}
+
 /* 0.7.0: one block. out (int16, interleaved) for the MPC/Force wrapper; fl/fr (float, -1..1) for the desktop plugin,
  * which has no 16-bit stage. Exactly one of the two is used; the sound is the same. */
 static void render_ex(vader_t *s, int16_t *out, float *fl, float *fr, int frames) {
@@ -2527,6 +2902,12 @@ static void render_ex(vader_t *s, int16_t *out, float *fl, float *fr, int frames
     struct timespec ts0;
     clock_gettime(CLOCK_MONOTONIC, &ts0);
     collect_load(s);
+    if (s->cut) {
+        s->cut = 0;
+        fx_clear(s->fx);
+        s->tail_l = s->last_l;
+        s->tail_r = s->last_r;
+    }
     memset(L, 0, sizeof(float) * (size_t)frames);
     memset(R, 0, sizeof(float) * (size_t)frames);
     float dt = frames * INV_SR;
@@ -2658,6 +3039,10 @@ static void render_ex(vader_t *s, int16_t *out, float *fl, float *fr, int frames
     fp.rev_mix = s->g[G_MIX_REV];
     fp.volume = s->g[G_VOLUME];
     fx_process(s->fx, &fp, L, R, frames);
+    if (fabsf(s->tail_l) + fabsf(s->tail_r) > 1e-5f)
+        for (int i = 0; i < frames; i++) { L[i] += s->tail_l; R[i] += s->tail_r; s->tail_l *= 0.995f; s->tail_r *= 0.995f; }
+    s->last_l = L[frames - 1];
+    s->last_r = R[frames - 1];
     if (fl) {
         memcpy(fl, L, sizeof(float) * (size_t)frames);
         memcpy(fr, R, sizeof(float) * (size_t)frames);
@@ -2672,6 +3057,8 @@ static void render_ex(vader_t *s, int16_t *out, float *fl, float *fr, int frames
     if (s->scr_wait <= 0) {
         s->scr_wait += 1764;   /* 25 times a second (the wrapper reports changes as often) */
         screen_update(s, 0);
+        if (s->web.started && web_mirror_active(&s->web)) { overlay_page_start(1); mirror_texts(s); s->was_plugged = 1; }
+        else if (s->was_plugged) { overlay_page_start(0); s->was_plugged = 0; }
         /* the companion screen's address, when it changes: the readout text and the QR code's bytes */
         if (s->web.started) {
             unsigned wv = web_version(&s->web);
@@ -2719,15 +3106,15 @@ static void render_ex(vader_t *s, int16_t *out, float *fl, float *fr, int frames
         int key = s->shape_ver * 2 + t;
         if (key != s->pub_key) {
             s->pub_key = key;
-            static ovl_shape_t sh;   /* 19 KB: not on the stack */
-            memcpy(sh.px, m->base.x, sizeof sh.px);
-            memcpy(sh.py, m->base.y, sizeof sh.py);
-            memcpy(sh.pz, m->base.z, sizeof sh.pz);
-            sh.is3d = m->base.is3d;
-            sh.shape_user = (int)T(t)[S_SHAPE] == SHAPE_USER && s->has_user;
-            sh.has_img = s->img.ok;
-            if (sh.has_img) memcpy(sh.img, s->img.v, sizeof sh.img);
-            overlay_publish_shape(&s->ovl, &sh);
+            ovl_shape_t *sh = s->pub;
+            memcpy(sh->px, m->base.x, sizeof sh->px);
+            memcpy(sh->py, m->base.y, sizeof sh->py);
+            memcpy(sh->pz, m->base.z, sizeof sh->pz);
+            sh->is3d = m->base.is3d;
+            sh->shape_user = (int)T(t)[S_SHAPE] == SHAPE_USER && s->has_user;
+            sh->has_img = s->img.ok;
+            if (sh->has_img) memcpy(sh->img, s->img.v, sizeof sh->img);
+            overlay_publish_shape(&s->ovl, sh);
         }
         voice_t *best = NULL;
         for (int i = 0; i < MAXV; i++)
@@ -2760,6 +3147,7 @@ static void render_ex(vader_t *s, int16_t *out, float *fl, float *fr, int frames
         v.ox = best ? best->ox : 0; v.oy = best ? best->oy : 0;
         v.style = s->g[G_SCREEN_DOTS];
         v.pgctr = s->page_ctr;
+        v.page = overlay_page();
         v.ps = T(t)[S_PATH_START]; v.pe = T(t)[S_PATH_END];
         v.nballs = 0;
         if ((int)T(t)[S_SIM_MODE] > 0) {
